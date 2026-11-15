@@ -594,11 +594,38 @@ function buildWizardRepeatRich(backData = null) {
       richButton('Yearly', 'wizard_repeat:yearly:1', 'primary'),
     ]),
     richButtons([
+      richButton('📅 Pick Days', 'wizard_days', 'link'),
       richButton('Every X Hours/Minutes', 'wizard_repeat:smart', 'link'),
     ]),
     ...(backData
       ? [richButtons([richButton('⬅️ Back to Review', backData, 'link')])]
       : []),
+    richButtons([richButton('❌ Cancel', 'wizard_cancel', 'danger')]),
+  ]);
+}
+
+function buildWizardDaysRich(selectedDays = [], backData = null) {
+  const selected = new Set(selectedDays);
+  const dayLabel = (n, label) => (selected.has(n) ? `✅ ${label}` : label);
+  return buildRichMessage([
+    richHeading('📅 Select specific days to repeat', 1),
+    richDivider(),
+    richButtons([
+      richButton(dayLabel(1, 'Mon'), 'wizard_toggleday:1', 'link'),
+      richButton(dayLabel(2, 'Tue'), 'wizard_toggleday:2', 'link'),
+      richButton(dayLabel(3, 'Wed'), 'wizard_toggleday:3', 'link'),
+      richButton(dayLabel(4, 'Thu'), 'wizard_toggleday:4', 'link'),
+    ]),
+    richButtons([
+      richButton(dayLabel(5, 'Fri'), 'wizard_toggleday:5', 'link'),
+      richButton(dayLabel(6, 'Sat'), 'wizard_toggleday:6', 'link'),
+      richButton(dayLabel(7, 'Sun'), 'wizard_toggleday:7', 'link'),
+    ]),
+    richDivider(),
+    richButtons([richButton('✅ Done', 'wizard_days_done', 'primary')]),
+    richButtons([
+      richButton('⬅️ Back', backData || 'wizard_back:repeat', 'link'),
+    ]),
     richButtons([richButton('❌ Cancel', 'wizard_cancel', 'danger')]),
   ]);
 }
@@ -2020,6 +2047,12 @@ app.post('/webhook', async (req, res) => {
           wizardStateBounded.set(userId, state);
           await editWizardRich(state, buildWizardReviewRich(state));
           return res.sendStatus(200);
+        } else if (!text.startsWith('/')) {
+          // Wizard is open on a button-only screen (e.g. repeat, day
+          // picker, review). Consume the text instead of letting it fall
+          // through to the natural-language quick-create path and spawn
+          // an unintended one-off reminder.
+          return res.sendStatus(200);
         }
       }
 
@@ -2732,6 +2765,15 @@ app.post('/webhook', async (req, res) => {
         const editBack = state.editingField ? 'wizard_edit_back' : null;
         if (target === 'count') {
           state.step = 3.75;
+        } else if (target === 'days') {
+          state.step = 3.6;
+          wizardStateBounded.set(userId, state);
+          resetWizardTimer(userId, state);
+          await editWizardRich(
+            state,
+            buildWizardDaysRich(state.days || [], editBack)
+          );
+          return res.sendStatus(200);
         } else {
           state.step = 3;
           state.repeat = null;
@@ -2815,6 +2857,91 @@ app.post('/webhook', async (req, res) => {
         wizardStateBounded.set(userId, state);
         resetWizardTimer(userId, state);
         await editWizardRich(state, buildWizardReviewRich(state));
+        return res.sendStatus(200);
+      } else if (data === 'wizard_days') {
+        await answerCallbackQuery(callbackQuery.id);
+        const state = wizardStateBounded.get(userId);
+        if (!state) return res.sendStatus(200);
+        state.step = 3.6;
+        // Seed the picker from an existing dow repeat (e.g. re-opening it
+        // from the review screen) instead of starting from an empty set.
+        if (
+          state.repeat &&
+          state.repeat.startsWith('dow:') &&
+          !Array.isArray(state.days)
+        ) {
+          state.days = state.repeat
+            .split(':')[1]
+            .split(',')
+            .map(Number)
+            .filter((n) => Number.isInteger(n) && n >= 1 && n <= 7);
+        }
+        if (!Array.isArray(state.days)) state.days = [];
+        wizardStateBounded.set(userId, state);
+        resetWizardTimer(userId, state);
+        await editWizardRich(
+          state,
+          buildWizardDaysRich(
+            state.days,
+            state.editingField ? 'wizard_edit_back' : null
+          )
+        );
+        return res.sendStatus(200);
+      } else if (data.startsWith('wizard_toggleday:')) {
+        const dayNum = parseInt(data.split(':')[1], 10);
+        if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 7) {
+          return res.sendStatus(200);
+        }
+        const state = wizardStateBounded.get(userId);
+        if (!state) return res.sendStatus(200);
+        const days = new Set(
+          Array.isArray(state.days) ? state.days : []
+        );
+        if (days.has(dayNum)) days.delete(dayNum);
+        else days.add(dayNum);
+        state.days = [...days].sort((a, b) => a - b);
+        state.step = 3.6;
+        wizardStateBounded.set(userId, state);
+        resetWizardTimer(userId, state);
+        await answerCallbackQuery(callbackQuery.id);
+        await editWizardRich(
+          state,
+          buildWizardDaysRich(
+            state.days,
+            state.editingField ? 'wizard_edit_back' : null
+          )
+        );
+        return res.sendStatus(200);
+      } else if (data === 'wizard_days_done') {
+        const state = wizardStateBounded.get(userId);
+        if (!state) return res.sendStatus(200);
+        const days = [
+          ...new Set(Array.isArray(state.days) ? state.days : []),
+        ]
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 7)
+          .sort((a, b) => a - b);
+        if (days.length === 0) {
+          await answerCallbackQuery(
+            callbackQuery.id,
+            'Select at least one day.',
+            true
+          );
+          return res.sendStatus(200);
+        }
+        state.repeat = `dow:${days.join(',')}`;
+        state.repeatText = formatRepeatText(state.repeat);
+        state.totalOccurrences = null;
+        const doneEditing = !!state.editingField;
+        state.step = 3.75;
+        wizardStateBounded.set(userId, state);
+        resetWizardTimer(userId, state);
+        await answerCallbackQuery(callbackQuery.id);
+        await editWizardRich(
+          state,
+          buildWizardRepeatCountRich(
+            doneEditing ? 'wizard_edit_back' : 'wizard_back:days'
+          )
+        );
         return res.sendStatus(200);
       } else if (data.startsWith('wizard_repeat:')) {
         await answerCallbackQuery(callbackQuery.id);
