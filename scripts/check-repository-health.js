@@ -45,7 +45,7 @@ for (const path in repos) {
       "This should not be happening. repo.json file needs to be fixed",
     );
     console.error(
-      `Repository "${repo.name}" also exists for path "${path}" when it already existed for "${repoPathMap.get(path)}"`,
+      `Repository "${repo.name}" also exists for path "${path}" when it already existed for "${repoPathMap.get(repo.name)}"`,
     );
     process.exit(1);
   }
@@ -82,61 +82,60 @@ async function getAptPackages(
   let pkgName = undefined;
   let pkgVersion = undefined;
   let pkgFilename = undefined;
-  data
-    .toString()
-    .split("\n")
-    .forEach(async (line) => {
-      // Package: <package-name>
-      if (line.startsWith("Package: ")) {
-        pkgName = line.substring("Package: ".length);
-      }
-      // Version: <package-version>
-      else if (line.startsWith("Version: ")) {
-        pkgVersion = line.substring("Version: ".length);
-      } else if (line.startsWith("Filename: ")) {
-        pkgFilename = line.substring("Filename: ".length);
-      }
-      // New line indicates the end of a package entry
-      else if (line == "") {
-        if (pkgName && pkgVersion && pkgFilename) {
-          if (aptPackages.has(pkgName)) {
-            const currentTime = Math.floor(new Date().getTime() / 1000);
-            let lastModified = currentTime;
-            if (termuxPackages.has(pkgName)) {
-              lastModified = termuxPackages.get(pkgName).lastModified;
-            }
-            // Only make this an error if the oldest deb with for the same package is older than 24 hours. The cron job on the server running aptly runs once every 6 hours, 24 hour is a bit more reaso[...]
-            if (currentTime - lastModified >= 3600 * 24) {
-              errors.push(
-                `Duplicate package: "${pkgName}" when parsing Packages file for "${repo.name}" for "${arch}"`,
-              );
-              proposedManualFixes.push(
-                `Duplicate package "${pkgName}" will likely be removed automatically once the cron job responsible for cleaning older versions of packages kicks in on the aptly server.`,
-              );
-            }
-            try {
-              await execFileAsync("dpkg", [
-                "--compare-versions",
-                pkgVersion,
-                "ge",
-                aptPackages.get(pkgName).version,
-              ]);
-              aptPackages.get(pkgName).version = pkgVersion;
-            } catch (e) {}
-          } else {
-            // Only add the package version.
-            aptPackages.set(pkgName, {
-              version: pkgVersion,
-              filename: pkgFilename,
-              repo: repo.name,
-            });
+  // Await each entry: forEach does not wait for async callbacks, which used
+  // to let the incomplete-entry check below run before parsing finished.
+  for (const line of data.toString().split("\n")) {
+    // Package: <package-name>
+    if (line.startsWith("Package: ")) {
+      pkgName = line.substring("Package: ".length);
+    }
+    // Version: <package-version>
+    else if (line.startsWith("Version: ")) {
+      pkgVersion = line.substring("Version: ".length);
+    } else if (line.startsWith("Filename: ")) {
+      pkgFilename = line.substring("Filename: ".length);
+    }
+    // New line indicates the end of a package entry
+    else if (line == "") {
+      if (pkgName && pkgVersion && pkgFilename) {
+        if (aptPackages.has(pkgName)) {
+          const currentTime = Math.floor(new Date().getTime() / 1000);
+          let lastModified = currentTime;
+          if (termuxPackages.has(pkgName)) {
+            lastModified = termuxPackages.get(pkgName).lastModified;
           }
+          // Only make this an error if the oldest deb with for the same package is older than 24 hours. The cron job on the server running aptly runs once every 6 hours, 24 hour is a bit more reaso[...]
+          if (currentTime - lastModified >= 3600 * 24) {
+            errors.push(
+              `Duplicate package: "${pkgName}" when parsing Packages file for "${repo.name}" for "${arch}"`,
+            );
+            proposedManualFixes.push(
+              `Duplicate package "${pkgName}" will likely be removed automatically once the cron job responsible for cleaning older versions of packages kicks in on the aptly server.`,
+            );
+          }
+          try {
+            await execFileAsync("dpkg", [
+              "--compare-versions",
+              pkgVersion,
+              "ge",
+              aptPackages.get(pkgName).version,
+            ]);
+            aptPackages.get(pkgName).version = pkgVersion;
+          } catch (e) {}
+        } else {
+          // Only add the package version.
+          aptPackages.set(pkgName, {
+            version: pkgVersion,
+            filename: pkgFilename,
+            repo: repo.name,
+          });
         }
-        pkgName = undefined;
-        pkgFilename = undefined;
-        pkgVersion = undefined;
       }
-    });
+      pkgName = undefined;
+      pkgFilename = undefined;
+      pkgVersion = undefined;
+    }
+  }
   // There should be extra newline at the end of the file, so this should
   // never be true, but just in case we check it to ensure we parsed the file
   // correctly.
@@ -163,32 +162,29 @@ async function getTermuxPackages(
     `${outputDir}/apt-packages-list-${arch}.txt`,
     "utf8",
   );
-  data
-    .trim()
-    .split("\n")
-    .forEach((line) => {
-      let [pkgName, pkgRepo, pkgVersion, pkgMayHaveStaticSubpkg] =
-        line.split(" ");
-      if (termuxPackages.has(pkgName)) {
-        errors.push(`Duplicate package in termux-packages: "${pkgName}"`);
-        proposedManualFixes.push(
-          `Duplicate package "${pkgName}" earlier found in "${termuxPackages.get(pkgName).repo}" also in "${pkgRepo}" needs to be removed from termux-packages`,
-        );
-      }
-      const { stdout } = execFileAsync("git", [
-        "log",
-        "-1",
-        "--format=%at",
-        `${repoPathMap.get(pkgRepo)}`,
-      ]);
-      const lastModified = Number.parseInt(stdout);
-      termuxPackages.set(pkgName, {
-        version: pkgVersion,
-        repo: pkgRepo,
-        mayHaveStaticSubpkg: pkgMayHaveStaticSubpkg === "true",
-        lastModified,
-      });
+  for (const line of data.trim().split("\n")) {
+    let [pkgName, pkgRepo, pkgVersion, pkgMayHaveStaticSubpkg] =
+      line.split(" ");
+    if (termuxPackages.has(pkgName)) {
+      errors.push(`Duplicate package in termux-packages: "${pkgName}"`);
+      proposedManualFixes.push(
+        `Duplicate package "${pkgName}" earlier found in "${termuxPackages.get(pkgName).repo}" also in "${pkgRepo}" needs to be removed from termux-packages`,
+      );
+    }
+    const { stdout } = await execFileAsync("git", [
+      "log",
+      "-1",
+      "--format=%at",
+      `${repoPathMap.get(pkgRepo)}`,
+    ]);
+    const lastModified = Number.parseInt(stdout, 10);
+    termuxPackages.set(pkgName, {
+      version: pkgVersion,
+      repo: pkgRepo,
+      mayHaveStaticSubpkg: pkgMayHaveStaticSubpkg === "true",
+      lastModified,
     });
+  }
   return termuxPackages;
 }
 
