@@ -138,6 +138,30 @@ async function expireDmMessage(userId, chatId, messageId, isCurrentTimer) {
   await clearActiveMenuMsgId(userId, messageId);
 }
 
+// Register a freshly sent DM surface as the active menu message. The
+// text-command surfaces (view/calendar) previously never did this, so
+// expireDmMessage's stale-active guard mistook them for superseded
+// messages (active still pointed at an older dashboard) and the calendar
+// never auto-vanished in DM. Deletes the superseded dashboard like
+// sendOrUpdateDashboard does, unless it belongs to a live wizard/edit.
+async function activateDmSurface(userId, surface) {
+  if (!surface || surface.ephemeral || !surface.messageId) return;
+  const previousMsgId = await getActiveMenuMsgId(userId);
+  if (previousMsgId && !messageIdsEqual(previousMsgId, surface.messageId)) {
+    const ownedByWizard = messageIdsEqual(
+      wizardStateBounded.get(userId)?.surface?.messageId,
+      previousMsgId
+    );
+    const ownedByEdit = messageIdsEqual(
+      pendingEditSurfacesBounded.get(userId)?.messageId,
+      previousMsgId
+    );
+    if (ownedByWizard || ownedByEdit) return;
+    await deleteTelegramMessage(userId, previousMsgId);
+  }
+  await setActiveMenuMsgId(userId, surface.messageId);
+}
+
 async function expireDmSurface(userId, surface, isCurrentTimer) {
   if (!isCurrentTimer()) return;
   if (surface.ephemeral) {
@@ -2044,6 +2068,7 @@ app.post('/webhook', async (req, res) => {
           );
           if (surface) {
             await removeUserInput(message, userId);
+            await activateDmSurface(userId, surface);
             const timerKey = `dm_dashboard_${userId}`;
             clearMenuTimer(timerKey);
             resetMenuTimer(timerKey, async (isCurrentTimer) => {
@@ -2171,6 +2196,7 @@ app.post('/webhook', async (req, res) => {
         const surface = await beginRichSurface(message, userId, calRich);
         if (surface) {
           await removeUserInput(message, userId);
+          await activateDmSurface(userId, surface);
           const timerKey = `dm_dashboard_${userId}`;
           clearMenuTimer(timerKey);
           resetMenuTimer(timerKey, async (isCurrentTimer) => {
