@@ -43,6 +43,7 @@ const {
   formatRepeatCount,
   parseRepeatCount,
   calculateNextOccurrence,
+  expandReminderOccurrences,
   parseFlexibleDate,
   ellipsize,
   listFitsBudget,
@@ -1328,6 +1329,9 @@ async function detectTimezoneFromLocation(lat, lon) {
 async function getRemindersForMonth(userId, year, month) {
   // Window the month in the user's zone as well: a UTC window drops the last
   // evening of the month (6pm+ on the 30th/31st) from the day dot counts.
+  // Recurring reminders are expanded into the window: the stored remind_at
+  // is only the next occurrence, so dot-counting remind_at alone left every
+  // later Thursday of a weekly reminder (etc.) showing no events.
   const zone = (await getUserTimezone(userId)) || 'America/Chicago';
   const start = DateTime.fromObject({ year, month, day: 1 }, { zone })
     .startOf('month')
@@ -1336,13 +1340,26 @@ async function getRemindersForMonth(userId, year, month) {
     .endOf('month')
     .toJSDate();
   const res = await pool.query(
-    "SELECT EXTRACT(DAY FROM remind_at AT TIME ZONE COALESCE((SELECT timezone FROM user_settings WHERE user_id = $1), 'America/Chicago')) AS day FROM reminders WHERE user_id = $1 AND sent = FALSE AND remind_at >= $2 AND remind_at <= $3",
-    [userId, start, end]
+    'SELECT remind_at, recurring, total_occurrences, current_occurrence FROM reminders WHERE user_id = $1 AND sent = FALSE AND remind_at <= $2',
+    [userId, end]
   );
   const dayMap = {};
   for (const row of res.rows) {
-    const d = parseInt(row.day, 10);
-    if (d) dayMap[d] = (dayMap[d] || 0) + 1;
+    const occurrences = expandReminderOccurrences(
+      {
+        remindAt: row.remind_at,
+        recurring: row.recurring,
+        totalOccurrences: row.total_occurrences,
+        currentOccurrence: row.current_occurrence,
+      },
+      start,
+      end,
+      zone
+    );
+    for (const occ of occurrences) {
+      const d = DateTime.fromJSDate(occ).setZone(zone).day;
+      dayMap[d] = (dayMap[d] || 0) + 1;
+    }
   }
   return dayMap;
 }
@@ -3077,16 +3094,37 @@ app.post('/webhook', async (req, res) => {
         if (!calDt.isValid) return res.sendStatus(200);
         const dayStart = calDt.startOf('day').toJSDate();
         const dayEnd = calDt.endOf('day').toJSDate();
+        // Expand recurrences into this day: a weekly-Thursday reminder whose
+        // stored remind_at is next Thursday also fires the Thursday after,
+        // so filtering on remind_at alone reported future days as empty.
         const res = await pool.query(
-          'SELECT id, text, remind_at, recurring FROM reminders WHERE user_id = $1 AND sent = FALSE AND remind_at >= $2 AND remind_at < $3 ORDER BY remind_at ASC',
-          [userId, dayStart, dayEnd]
+          'SELECT id, text, remind_at, recurring, total_occurrences, current_occurrence FROM reminders WHERE user_id = $1 AND sent = FALSE AND remind_at < $2',
+          [userId, dayEnd]
         );
+        const dayRows = [];
+        for (const row of res.rows) {
+          const occurrences = expandReminderOccurrences(
+            {
+              remindAt: row.remind_at,
+              recurring: row.recurring,
+              totalOccurrences: row.total_occurrences,
+              currentOccurrence: row.current_occurrence,
+            },
+            dayStart,
+            dayEnd,
+            userTz || 'America/Chicago'
+          );
+          for (const occurrenceAt of occurrences) {
+            dayRows.push({ ...row, occurrenceAt });
+          }
+        }
+        dayRows.sort((a, b) => a.occurrenceAt - b.occurrenceAt);
         const dateLabel = calDt.toFormat('EEEE, MMM d');
         const prevDay = calDt.minus({ days: 1 });
         const nextDay = calDt.plus({ days: 1 });
         const prevDayKey = prevDay.toFormat('yyyy-MM-dd');
         const nextDayKey = nextDay.toFormat('yyyy-MM-dd');
-        if (res.rows.length === 0) {
+        if (dayRows.length === 0) {
           const dayRich = buildRichMessage([
             richHeading(`📅 ${dateLabel}`, 1),
             richButtons([
@@ -3142,10 +3180,10 @@ app.post('/webhook', async (req, res) => {
                 'link'
               ),
             ]),
-            richHeading(`${res.rows.length} reminder(s):`, 1),
+            richHeading(`${dayRows.length} reminder(s):`, 1),
             richDivider(),
           ];
-          const dayEntries = res.rows.map((r) => ({
+          const dayEntries = dayRows.map((r) => ({
             id: r.id,
             text: stripMarkdownLinks(r.text),
             icon: r.recurring ? ' | 🔄' : '',

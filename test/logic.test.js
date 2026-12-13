@@ -11,6 +11,7 @@ const {
   formatRepeatCount,
   parseRepeatCount,
   calculateNextOccurrence,
+  expandReminderOccurrences,
   parseFlexibleDate,
   ellipsize,
   listFitsBudget,
@@ -188,6 +189,94 @@ test('mdow recurrence preserves local time across a DST change', () => {
   // Thursday of November (9am CST = 15:00Z, after DST ends Nov 1).
   const result = next('2026-10-08T14:00:00Z', 'mdow:2:4', 'America/Chicago');
   assert.equal(result.toISOString(), '2026-11-12T15:00:00.000Z');
+});
+
+test('expansion lands a weekly reminder on every matching weekday of the month', () => {
+  // Stored remind_at is the next Thursday (Dec 10 2026); the calendar month
+  // must dot Dec 17/24/31 as well, and January's Thursdays when looking ahead.
+  const dec = expandReminderOccurrences(
+    { remindAt: new Date('2026-12-10T09:00:00Z'), recurring: 'weekly:1' },
+    new Date('2026-12-01T00:00:00Z'),
+    new Date('2026-12-31T23:59:59.999Z'),
+    'UTC'
+  ).map((d) => d.toISOString());
+  assert.deepEqual(dec, [
+    '2026-12-10T09:00:00.000Z',
+    '2026-12-17T09:00:00.000Z',
+    '2026-12-24T09:00:00.000Z',
+    '2026-12-31T09:00:00.000Z',
+  ]);
+
+  const jan = expandReminderOccurrences(
+    { remindAt: new Date('2026-12-10T09:00:00Z'), recurring: 'weekly:1' },
+    new Date('2027-01-01T00:00:00Z'),
+    new Date('2027-01-31T23:59:59.999Z'),
+    'UTC'
+  ).map((d) => d.toISOString());
+  assert.deepEqual(jan, [
+    '2027-01-07T09:00:00.000Z',
+    '2027-01-14T09:00:00.000Z',
+    '2027-01-21T09:00:00.000Z',
+    '2027-01-28T09:00:00.000Z',
+  ]);
+});
+
+test('expansion respects dow, mdow, hourly, and the total-occurrences cap', () => {
+  const mdow = expandReminderOccurrences(
+    { remindAt: new Date('2026-12-10T09:00:00Z'), recurring: 'mdow:2:4' },
+    new Date('2027-01-01T00:00:00Z'),
+    new Date('2027-03-31T23:59:59.999Z'),
+    'UTC'
+  ).map((d) => d.toISOString());
+  assert.deepEqual(mdow, [
+    '2027-01-14T09:00:00.000Z',
+    '2027-02-11T09:00:00.000Z',
+    '2027-03-11T09:00:00.000Z',
+  ]);
+
+  const hourly = expandReminderOccurrences(
+    { remindAt: new Date('2026-12-10T09:00:00Z'), recurring: 'hours:6' },
+    new Date('2026-12-10T00:00:00Z'),
+    new Date('2026-12-10T23:59:59.999Z'),
+    'UTC'
+  ).map((d) => d.toISOString());
+  assert.deepEqual(hourly, [
+    '2026-12-10T09:00:00.000Z',
+    '2026-12-10T15:00:00.000Z',
+    '2026-12-10T21:00:00.000Z',
+  ]);
+
+  // total=2 with one already fired (current=1): only the stored date remains.
+  const capped = expandReminderOccurrences(
+    {
+      remindAt: new Date('2026-12-17T09:00:00Z'),
+      recurring: 'weekly:1',
+      totalOccurrences: 2,
+      currentOccurrence: 1,
+    },
+    new Date('2026-12-01T00:00:00Z'),
+    new Date('2027-02-28T23:59:59.999Z'),
+    'UTC'
+  ).map((d) => d.toISOString());
+  assert.deepEqual(capped, ['2026-12-17T09:00:00.000Z']);
+});
+
+test('expansion handles one-offs and non-advancing recurrences without hanging', () => {
+  const once = expandReminderOccurrences(
+    { remindAt: new Date('2026-12-10T09:00:00Z'), recurring: null },
+    new Date('2026-01-01T00:00:00Z'),
+    new Date('2027-12-31T23:59:59.999Z'),
+    'UTC'
+  ).map((d) => d.toISOString());
+  assert.deepEqual(once, ['2026-12-10T09:00:00.000Z']);
+
+  const invalid = expandReminderOccurrences(
+    { remindAt: new Date('2026-12-10T09:00:00Z'), recurring: 'mdow:9:9' },
+    new Date('2026-12-01T00:00:00Z'),
+    new Date('2026-12-31T23:59:59.999Z'),
+    'UTC'
+  ).map((d) => d.toISOString());
+  assert.deepEqual(invalid, ['2026-12-10T09:00:00.000Z']);
 });
 
 test('daily recurrence preserves local time across a DST change', () => {
