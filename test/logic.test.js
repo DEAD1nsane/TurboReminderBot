@@ -154,6 +154,42 @@ test('dow recurrence uses ISO weekdays (Mon=1..Sun=7) and wraps around', () => {
   );
 });
 
+test('mdow recurrence lands on the nth weekday of each month', () => {
+  // 2026-12-10 is the 2nd Thursday of December 2026 (Thu 3, 10, 17, 24, 31);
+  // January 2027's 2nd Thursday is the 14th (Thu 7, 14, 21, 28).
+  assert.equal(
+    next('2026-12-10T09:00:00Z', 'mdow:2:4').toISOString(),
+    '2027-01-14T09:00:00.000Z'
+  );
+  // Starting before this month's occurrence uses this month's, not next's.
+  assert.equal(
+    next('2026-12-01T09:00:00Z', 'mdow:2:4').toISOString(),
+    '2026-12-10T09:00:00.000Z'
+  );
+  // Starting after it (off-pattern remind_at) rolls to next month.
+  assert.equal(
+    next('2026-12-11T09:00:00Z', 'mdow:2:4').toISOString(),
+    '2027-01-14T09:00:00.000Z'
+  );
+  // Week 5 means last: Feb 2026's last Thursday is the 26th, March's too.
+  assert.equal(
+    next('2026-02-26T09:00:00Z', 'mdow:5:4').toISOString(),
+    '2026-03-26T09:00:00.000Z'
+  );
+  // 1st Monday: Dec 7 2026 → Jan 4 2027.
+  assert.equal(
+    next('2026-12-07T09:00:00Z', 'mdow:1:1').toISOString(),
+    '2027-01-04T09:00:00.000Z'
+  );
+});
+
+test('mdow recurrence preserves local time across a DST change', () => {
+  // Oct 8 2026 is the 2nd Thursday (9am CDT = 14:00Z); Nov 12 is the 2nd
+  // Thursday of November (9am CST = 15:00Z, after DST ends Nov 1).
+  const result = next('2026-10-08T14:00:00Z', 'mdow:2:4', 'America/Chicago');
+  assert.equal(result.toISOString(), '2026-11-12T15:00:00.000Z');
+});
+
 test('daily recurrence preserves local time across a DST change', () => {
   const result = next('2026-03-07T18:00:00Z', 'daily:1', 'America/Chicago');
   assert.equal(result.toISOString(), '2026-03-08T17:00:00.000Z');

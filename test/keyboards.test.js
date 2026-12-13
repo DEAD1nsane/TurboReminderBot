@@ -5,6 +5,7 @@ const { DateTime } = require('luxon');
 const {
   formatRepeatText,
   getDowMenuKeyboard,
+  getEditMenuKeyboard,
   buildCalendar,
 } = require('../keyboards');
 
@@ -18,6 +19,29 @@ test('formatRepeatText covers every recurrence type', () => {
   assert.equal(formatRepeatText('yearly:1'), 'Yearly');
   assert.equal(formatRepeatText('hours:2'), 'Every 2 Hours');
   assert.equal(formatRepeatText('dow:1,3,5'), 'Mon, Wed, Fri');
+  assert.equal(formatRepeatText('mdow:2:4'), '2nd Thu Monthly');
+  assert.equal(formatRepeatText('mdow:5:4'), 'Last Thu Monthly');
+  assert.equal(formatRepeatText('mdow:1:1'), '1st Mon Monthly');
+});
+
+test('the edit menu offers the monthly-weekday picker', () => {
+  const keyboard = getEditMenuKeyboard(7, null, null, null);
+  const buttons = keyboard.inline_keyboard.flat();
+  const mdow = buttons.find((b) => b.callback_data === 'mdowmenu:7');
+  assert.ok(mdow);
+  assert.match(mdow.text, /Monthly Weekday/);
+  const richButtonsList = keyboard.richBlocks.flatMap(
+    (block) => block.buttons || []
+  );
+  assert.ok(
+    richButtonsList.some((b) => b.callback_data === 'mdowmenu:7')
+  );
+  // And the picker is marked selected when mdow is the current recurrence.
+  const active = getEditMenuKeyboard(7, 'mdow:2:4', null, null);
+  const activeBtn = active.inline_keyboard
+    .flat()
+    .find((b) => b.callback_data === 'mdowmenu:7');
+  assert.match(activeBtn.text, /2nd Thu Monthly/);
 });
 
 test('the weekday picker marks only the selected days', () => {

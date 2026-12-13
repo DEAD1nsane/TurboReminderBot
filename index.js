@@ -468,6 +468,15 @@ function buildEditMenuRich(
       richButton('📅 Pick Days', `dowmenu:${reminderId}`, 'link'),
     ]),
     richButtons([
+      richButton(
+        recurring && recurring.startsWith('mdow:')
+          ? `✅ Monthly Weekday (${recType})`
+          : '🗓️ Monthly Weekday',
+        `mdowmenu:${reminderId}`,
+        'link'
+      ),
+    ]),
+    richButtons([
       richButton(`🔁 Limit (${limitLabel})`, `limitmenu:${reminderId}`, 'link'),
     ]),
     richButtons([
@@ -514,6 +523,9 @@ function buildWizardRepeatRich(backData = null) {
     ]),
     richButtons([
       richButton('📅 Pick Days', 'wizard_days', 'link'),
+      richButton('🗓️ Monthly Weekday', 'wizard_mdow', 'link'),
+    ]),
+    richButtons([
       richButton('Every X Hours/Minutes', 'wizard_repeat:smart', 'link'),
     ]),
     ...(backData
@@ -545,6 +557,101 @@ function buildWizardDaysRich(selectedDays = [], backData = null) {
     richButtons([
       richButton('⬅️ Back', backData || 'wizard_back:repeat', 'link'),
     ]),
+    richButtons([richButton('❌ Cancel', 'wizard_cancel', 'danger')]),
+  ]);
+}
+
+// Monthly weekday-of-month pickers (e.g. every 2nd Thursday). The choices
+// are chained through callback_data (weekday first, then week), like the
+// unitmenu → nummenu → setrec chain, so no intermediate DB state is needed.
+// Week 5 is "Last".
+const MDOW_DAY_LABELS = {
+  1: 'Mon',
+  2: 'Tue',
+  3: 'Wed',
+  4: 'Thu',
+  5: 'Fri',
+  6: 'Sat',
+  7: 'Sun',
+};
+const MDOW_WEEK_LABELS = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th', 5: 'Last' };
+
+function buildMdowDayRich(reminderId) {
+  const dayButtons = (days) =>
+    richButtons(
+      days.map((n) =>
+        richButton(
+          MDOW_DAY_LABELS[n],
+          `mdowday:${reminderId}:${n}`,
+          'primary'
+        )
+      )
+    );
+  return buildRichMessage([
+    richHeading('🗓️ Monthly weekday — which day?', 1),
+    richParagraph('e.g. Thu → then pick 2nd for “every 2nd Thursday”.'),
+    richDivider(),
+    dayButtons([1, 2, 3, 4]),
+    dayButtons([5, 6, 7]),
+    richDivider(),
+    richButtons([richButton('⬅️ Back to Edit', `edit:${reminderId}`, 'link')]),
+  ]);
+}
+
+function buildMdowWeekRich(reminderId, dow) {
+  return buildRichMessage([
+    richHeading(
+      `🗓️ Every which ${MDOW_DAY_LABELS[dow]} of the month?`,
+      1
+    ),
+    richDivider(),
+    richButtons(
+      Object.entries(MDOW_WEEK_LABELS).map(([week, label]) =>
+        richButton(label, `mdowset:${reminderId}:${week}:${dow}`, 'primary')
+      )
+    ),
+    richDivider(),
+    richButtons([
+      richButton('⬅️ Back', `mdowmenu:${reminderId}`, 'link'),
+    ]),
+  ]);
+}
+
+function buildWizardMdowDayRich(backData = null) {
+  const dayButtons = (days) =>
+    richButtons(
+      days.map((n) =>
+        richButton(MDOW_DAY_LABELS[n], `wizard_mdowday:${n}`, 'primary')
+      )
+    );
+  return buildRichMessage([
+    richHeading('🗓️ Monthly weekday — which day?', 1),
+    richParagraph('e.g. Thu → then pick 2nd for “every 2nd Thursday”.'),
+    richDivider(),
+    dayButtons([1, 2, 3, 4]),
+    dayButtons([5, 6, 7]),
+    richDivider(),
+    richButtons([
+      richButton('⬅️ Back', backData || 'wizard_back:repeat', 'link'),
+    ]),
+    richButtons([richButton('❌ Cancel', 'wizard_cancel', 'danger')]),
+  ]);
+}
+
+function buildWizardMdowWeekRich(dow) {
+  return buildRichMessage([
+    richHeading(
+      `🗓️ Every which ${MDOW_DAY_LABELS[dow]} of the month?`,
+      1
+    ),
+    richDivider(),
+    richButtons(
+      Object.entries(MDOW_WEEK_LABELS).map(([week, label]) =>
+        richButton(label, `wizard_mdowset:${week}:${dow}`, 'primary')
+      )
+    ),
+    richDivider(),
+    richButtons([richButton('⬅️ Back', 'wizard_mdow', 'link')]),
     richButtons([richButton('❌ Cancel', 'wizard_cancel', 'danger')]),
   ]);
 }
@@ -2218,6 +2325,12 @@ app.post('/webhook', async (req, res) => {
         !!callbackQuery.message
       );
       if (messageId && chatId) {
+        // The view-details handler used to arm its own dm_view timer for
+        // this message; nothing cleared it on the next tap, so it fired
+        // mid-edit ~30s after the details screen (any Edit/Pick Days tap)
+        // and deleted the message being edited. Cancel it on every tap —
+        // the dm_dashboard timer below is the single idle timer, reset here.
+        clearMenuTimer(`dm_view_${userId}_${messageId}`);
         const timerKey = `dm_dashboard_${userId}`;
         clearMenuTimer(timerKey);
         resetMenuTimer(timerKey, async (isCurrentTimer) => {
@@ -2615,6 +2728,71 @@ app.post('/webhook', async (req, res) => {
             doneEditing ? 'wizard_edit_back' : 'wizard_back:days'
           )
         );
+        return res.sendStatus(200);
+      } else if (data === 'wizard_mdow') {
+        await answerCallbackQuery(callbackQuery.id);
+        const state = wizardStateBounded.get(userId);
+        if (!state) return res.sendStatus(200);
+        state.step = 3.65;
+        wizardStateBounded.set(userId, state);
+        resetWizardTimer(userId, state);
+        await editWizardRich(
+          state,
+          buildWizardMdowDayRich(
+            state.editingField ? 'wizard_edit_back' : null
+          )
+        );
+        return res.sendStatus(200);
+      } else if (data.startsWith('wizard_mdowday:')) {
+        const dow = parseInt(data.split(':')[1], 10);
+        if (!Number.isInteger(dow) || dow < 1 || dow > 7) {
+          return res.sendStatus(200);
+        }
+        const state = wizardStateBounded.get(userId);
+        if (!state) return res.sendStatus(200);
+        state.step = 3.65;
+        wizardStateBounded.set(userId, state);
+        resetWizardTimer(userId, state);
+        await answerCallbackQuery(callbackQuery.id);
+        await editWizardRich(state, buildWizardMdowWeekRich(dow));
+        return res.sendStatus(200);
+      } else if (data.startsWith('wizard_mdowset:')) {
+        const [, weekStr, dowStr] = data.split(':');
+        const week = parseInt(weekStr, 10);
+        const dow = parseInt(dowStr, 10);
+        if (
+          !Number.isInteger(week) ||
+          week < 1 ||
+          week > 5 ||
+          !Number.isInteger(dow) ||
+          dow < 1 ||
+          dow > 7
+        ) {
+          return res.sendStatus(200);
+        }
+        const state = wizardStateBounded.get(userId);
+        if (!state) return res.sendStatus(200);
+        state.repeat = `mdow:${week}:${dow}`;
+        state.repeatText = formatRepeatText(state.repeat);
+        state.totalOccurrences = null;
+        const doneEditing = !!state.editingField;
+        if (doneEditing) {
+          state.editingField = null;
+          state.step = 5;
+          wizardStateBounded.set(userId, state);
+          resetWizardTimer(userId, state);
+          await answerCallbackQuery(callbackQuery.id);
+          await editWizardRich(state, buildWizardReviewRich(state));
+        } else {
+          state.step = 3.75;
+          wizardStateBounded.set(userId, state);
+          resetWizardTimer(userId, state);
+          await answerCallbackQuery(callbackQuery.id);
+          await editWizardRich(
+            state,
+            buildWizardRepeatCountRich('wizard_mdow')
+          );
+        }
         return res.sendStatus(200);
       } else if (data.startsWith('wizard_repeat:')) {
         await answerCallbackQuery(callbackQuery.id);
@@ -3374,46 +3552,11 @@ app.post('/webhook', async (req, res) => {
             });
           } else {
             await editRichCallbackSurface(buildRichMessage(richBlocks));
-            // Set timer to collapse the view details in DM - use a unique key
-            // so it doesn't conflict with the main dashboard timer
-            const viewMsgId = callbackSurface?.messageId;
-            if (!viewMsgId) {
-              console.error(
-                '[VIEW] No messageId in callbackSurface, cannot set timer'
-              );
-            } else {
-              const dmViewTimerKey = `dm_view_${userId}_${viewMsgId}`;
-              clearMenuTimer(dmViewTimerKey);
-              resetMenuTimer(
-                dmViewTimerKey,
-                async (isCurrentTimer) => {
-                  try {
-                    if (!isCurrentTimer()) return;
-                    console.log(
-                      `[TIMER] Attempting to delete DM view message: ${viewMsgId}`
-                    );
-                    await expireDmMessage(
-                      userId,
-                      userId,
-                      viewMsgId,
-                      isCurrentTimer
-                    );
-                    console.log(
-                      `[TIMER] DM view details message deleted: ${viewMsgId}`
-                    );
-                  } catch (err) {
-                    console.error(
-                      'Failed to auto-collapse DM view details:',
-                      err
-                    );
-                  }
-                },
-                30000
-              );
-              console.log(
-                `[TIMER] DM view timer set for user ${userId}, msg ${viewMsgId}, duration 30s`
-              );
-            }
+            // No separate dm_view timer here: the generic callback timer
+            // armed at the top of this handler already collapses this
+            // message after 30s idle, and every subsequent tap (Edit,
+            // Pick Days, …) re-arms it. A second, never-reset timer is
+            // what used to delete the message mid-edit.
           }
         } else {
           await answerCallbackQuery(
@@ -3800,6 +3943,67 @@ app.post('/webhook', async (req, res) => {
             callbackQuery.id,
             'Reminder not found.',
             true
+          );
+        }
+      } else if (data.startsWith('mdowmenu:')) {
+        const reminderId = parseReminderId(data, 'mdowmenu:');
+        if (!reminderId) return res.sendStatus(200);
+        await answerCallbackQuery(callbackQuery.id);
+        await editRichCallbackSurface(buildMdowDayRich(reminderId));
+      } else if (data.startsWith('mdowday:')) {
+        const [, reminderIdStr, dowStr] = data.split(':');
+        const reminderId = parseInt(reminderIdStr, 10);
+        const dow = parseInt(dowStr, 10);
+        if (
+          isNaN(reminderId) ||
+          reminderId <= 0 ||
+          !Number.isInteger(dow) ||
+          dow < 1 ||
+          dow > 7
+        ) {
+          return res.sendStatus(200);
+        }
+        await answerCallbackQuery(callbackQuery.id);
+        await editRichCallbackSurface(buildMdowWeekRich(reminderId, dow));
+      } else if (data.startsWith('mdowset:')) {
+        const [, reminderIdStr, weekStr, dowStr] = data.split(':');
+        const reminderId = parseInt(reminderIdStr, 10);
+        const week = parseInt(weekStr, 10);
+        const dow = parseInt(dowStr, 10);
+        if (
+          isNaN(reminderId) ||
+          reminderId <= 0 ||
+          !Number.isInteger(week) ||
+          week < 1 ||
+          week > 5 ||
+          !Number.isInteger(dow) ||
+          dow < 1 ||
+          dow > 7
+        ) {
+          return res.sendStatus(200);
+        }
+        const recurringVal = `mdow:${week}:${dow}`;
+        await pool.query(
+          'UPDATE reminders SET recurring = $1 WHERE id = $2 AND user_id = $3',
+          [recurringVal, reminderId, userId]
+        );
+        await answerCallbackQuery(
+          callbackQuery.id,
+          `✅ Recurrence updated: ${formatRepeatText(recurringVal)}`,
+          true
+        );
+        const result = await pool.query(
+          'SELECT total_occurrences, early_offset FROM reminders WHERE id = $1 AND user_id = $2',
+          [reminderId, userId]
+        );
+        if (result.rows.length > 0) {
+          await editRichCallbackSurface(
+            buildEditMenuRich(
+              reminderId,
+              recurringVal,
+              result.rows[0].total_occurrences,
+              result.rows[0].early_offset
+            )
           );
         }
       } else if (data.startsWith('unitmenu:')) {
