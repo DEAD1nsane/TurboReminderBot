@@ -527,7 +527,10 @@ function buildRecMenuRich(reminderId, recurring) {
     richButtons([preset('monthly:1', 'Monthly'), preset('yearly:1', 'Yearly')]),
     richButtons([
       richButton(
-        `${isInterval ? '✅ ' : ''}⚙️ Interval (${recType})`,
+        // Not "Interval (<current>)": the presets above already cover the
+        // 1× cases, this entry only adds custom counts/hours. The current
+        // value is shown by the heading line and the ✅ marks.
+        `${isInterval ? '✅ ' : ''}⚙️ Custom Interval`,
         `unitmenu:${reminderId}`,
         'link'
       ),
