@@ -69,7 +69,7 @@ test('the calendar marks reminder days and the current day', () => {
 
   const buttons = cal.richBlocks.flatMap((block) => block.buttons || []);
   const day11 = buttons.find((b) => b.callback_data === 'calday:2026-12-11');
-  assert.equal(day11.text, '🖍️11');
+  assert.equal(day11.text, '🔹11');
   assert.equal(day11.style, 'primary');
   const day12 = buttons.find((b) => b.callback_data === 'calday:2026-12-12');
   assert.equal(day12.text, '12');
