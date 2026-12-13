@@ -24,23 +24,31 @@ test('formatRepeatText covers every recurrence type', () => {
   assert.equal(formatRepeatText('mdow:1:1'), '1st Mon Monthly');
 });
 
-test('the edit menu offers the monthly-weekday picker', () => {
+test('the edit menu keeps recurrence behind a single Repeat button', () => {
   const keyboard = getEditMenuKeyboard(7, null, null, null);
   const buttons = keyboard.inline_keyboard.flat();
-  const mdow = buttons.find((b) => b.callback_data === 'mdowmenu:7');
-  assert.ok(mdow);
-  assert.match(mdow.text, /Monthly Weekday/);
+  const repeat = buttons.find((b) => b.callback_data === 'recmenu:7');
+  assert.ok(repeat);
+  assert.match(repeat.text, /Repeat \(None\)/);
+  // No direct recurrence controls on the main edit screen anymore.
+  assert.ok(
+    !buttons.some(
+      (b) =>
+        b.callback_data.startsWith('setrec:') ||
+        b.callback_data.startsWith('mdowmenu:') ||
+        b.callback_data.startsWith('unitmenu:') ||
+        b.callback_data.startsWith('dowmenu:')
+    )
+  );
   const richButtonsList = keyboard.richBlocks.flatMap(
     (block) => block.buttons || []
   );
-  assert.ok(
-    richButtonsList.some((b) => b.callback_data === 'mdowmenu:7')
-  );
-  // And the picker is marked selected when mdow is the current recurrence.
+  assert.ok(richButtonsList.some((b) => b.callback_data === 'recmenu:7'));
+  // The current recurrence is shown on the Repeat button itself.
   const active = getEditMenuKeyboard(7, 'mdow:2:4', null, null);
   const activeBtn = active.inline_keyboard
     .flat()
-    .find((b) => b.callback_data === 'mdowmenu:7');
+    .find((b) => b.callback_data === 'recmenu:7');
   assert.match(activeBtn.text, /2nd Thu Monthly/);
 });
 
@@ -56,7 +64,7 @@ test('the weekday picker marks only the selected days', () => {
     ['✅ Fri', 'Sat', 'Sun']
   );
   assert.equal(rows[0][0].callback_data, 'toggledow:7:1');
-  assert.equal(rows[2][0].callback_data, 'edit:7');
+  assert.equal(rows[2][0].callback_data, 'recmenu:7');
 });
 
 test('the calendar marks reminder days and the current day', () => {

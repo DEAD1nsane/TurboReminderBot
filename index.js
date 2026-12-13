@@ -461,45 +461,11 @@ function buildEditMenuRich(
       richButton('📝 Edit Note', `prompt_edit_text:${reminderId}`, 'primary'),
       richButton('🕒 Edit Time', `prompt_edit_time:${reminderId}`, 'primary'),
     ]),
+    // All recurrence choices live behind this one button (recmenu) —
+    // presets, custom interval, pick-days, and monthly-weekday used to
+    // each occupy their own row on this screen.
     richButtons([
-      richButton(
-        recurring === null ? '✅ None' : 'None',
-        `setrec:${reminderId}:none`,
-        'link'
-      ),
-      richButton(
-        recurring === 'daily:1' ? '✅ Daily' : 'Daily',
-        `setrec:${reminderId}:daily:1`,
-        'link'
-      ),
-      richButton(
-        recurring === 'weekly:1' ? '✅ Weekly' : 'Weekly',
-        `setrec:${reminderId}:weekly:1`,
-        'link'
-      ),
-      richButton(
-        recurring === 'monthly:1' ? '✅ Monthly' : 'Monthly',
-        `setrec:${reminderId}:monthly:1`,
-        'link'
-      ),
-      richButton(
-        recurring === 'yearly:1' ? '✅ Yearly' : 'Yearly',
-        `setrec:${reminderId}:yearly:1`,
-        'link'
-      ),
-    ]),
-    richButtons([
-      richButton(`⚙️ Interval (${recType})`, `unitmenu:${reminderId}`, 'link'),
-      richButton('📅 Pick Days', `dowmenu:${reminderId}`, 'link'),
-    ]),
-    richButtons([
-      richButton(
-        recurring && recurring.startsWith('mdow:')
-          ? `✅ Monthly Weekday (${recType})`
-          : '🗓️ Monthly Weekday',
-        `mdowmenu:${reminderId}`,
-        'link'
-      ),
+      richButton(`🔄 Repeat (${recType})`, `recmenu:${reminderId}`, 'primary'),
     ]),
     richButtons([
       richButton(`🔁 Limit (${limitLabel})`, `limitmenu:${reminderId}`, 'link'),
@@ -530,6 +496,58 @@ function buildEditMenuRich(
     ]),
     richDivider(),
     richButtons([richButton('⬅️ Back to Reminders', 'menu:list', 'link')]),
+  ]);
+}
+
+// Recurrence hub behind the Edit menu's single Repeat button.
+function buildRecMenuRich(reminderId, recurring) {
+  const recType = formatRepeatText(recurring);
+  const preset = (value, label) =>
+    richButton(
+      recurring === value ? `✅ ${label}` : label,
+      `setrec:${reminderId}:${value === null ? 'none' : value}`,
+      'link'
+    );
+  const isDow = recurring && recurring.startsWith('dow:');
+  const isMdow = recurring && recurring.startsWith('mdow:');
+  const isInterval =
+    recurring &&
+    !isDow &&
+    !isMdow &&
+    !['daily:1', 'weekly:1', 'monthly:1', 'yearly:1'].includes(recurring);
+  return buildRichMessage([
+    richHeading('🔄 How often should it repeat?', 1),
+    richParagraph(`Current: ${recType}`),
+    richDivider(),
+    richButtons([
+      preset(null, 'None'),
+      preset('daily:1', 'Daily'),
+      preset('weekly:1', 'Weekly'),
+    ]),
+    richButtons([preset('monthly:1', 'Monthly'), preset('yearly:1', 'Yearly')]),
+    richButtons([
+      richButton(
+        `${isInterval ? '✅ ' : ''}⚙️ Interval (${recType})`,
+        `unitmenu:${reminderId}`,
+        'link'
+      ),
+      richButton(
+        `${isDow ? '✅ ' : ''}📅 Pick Days`,
+        `dowmenu:${reminderId}`,
+        'link'
+      ),
+    ]),
+    richButtons([
+      richButton(
+        isMdow
+          ? `✅ Monthly Weekday (${recType})`
+          : '🗓️ Monthly Weekday',
+        `mdowmenu:${reminderId}`,
+        'link'
+      ),
+    ]),
+    richDivider(),
+    richButtons([richButton('⬅️ Back to Edit', `edit:${reminderId}`, 'link')]),
   ]);
 }
 
@@ -619,7 +637,9 @@ function buildMdowDayRich(reminderId) {
     dayButtons([1, 2, 3, 4]),
     dayButtons([5, 6, 7]),
     richDivider(),
-    richButtons([richButton('⬅️ Back to Edit', `edit:${reminderId}`, 'link')]),
+    richButtons([
+      richButton('⬅️ Back to Repeat', `recmenu:${reminderId}`, 'link'),
+    ]),
   ]);
 }
 
@@ -3919,7 +3939,7 @@ app.post('/webhook', async (req, res) => {
               ]),
               richDivider(),
               richButtons([
-                richButton('💾 Save / Back', `edit:${reminderId}`, 'primary'),
+                richButton('💾 Save / Back', `recmenu:${reminderId}`, 'primary'),
               ]),
             ])
           );
@@ -3998,9 +4018,28 @@ app.post('/webhook', async (req, res) => {
               ]),
               richDivider(),
               richButtons([
-                richButton('💾 Save / Back', `edit:${reminderId}`, 'primary'),
+                richButton('💾 Save / Back', `recmenu:${reminderId}`, 'primary'),
               ]),
             ])
+          );
+        } else {
+          await answerCallbackQuery(
+            callbackQuery.id,
+            'Reminder not found.',
+            true
+          );
+        }
+      } else if (data.startsWith('recmenu:')) {
+        const reminderId = parseReminderId(data, 'recmenu:');
+        if (!reminderId) return res.sendStatus(200);
+        const result = await pool.query(
+          'SELECT recurring FROM reminders WHERE id = $1 AND user_id = $2',
+          [reminderId, userId]
+        );
+        if (result.rows.length > 0) {
+          await answerCallbackQuery(callbackQuery.id);
+          await editRichCallbackSurface(
+            buildRecMenuRich(reminderId, result.rows[0].recurring)
           );
         } else {
           await answerCallbackQuery(
@@ -4095,7 +4134,7 @@ app.post('/webhook', async (req, res) => {
             ]),
             richDivider(),
             richButtons([
-              richButton('⬅️ Back to Edit', `edit:${reminderId}`, 'link'),
+              richButton('⬅️ Back to Repeat', `recmenu:${reminderId}`, 'link'),
             ]),
           ])
         );

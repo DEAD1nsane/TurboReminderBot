@@ -114,27 +114,20 @@ function getEditMenuKeyboard(reminderId, currentRecurring, totalOccurrences, ear
     const limitLabel = totalOccurrences ? `${totalOccurrences}x` : 'Forever';
     const earlyLabel = earlyOffset ? `${earlyOffset}m` : 'Off';
 
+    // Recurrence choices are behind the single Repeat button (recmenu);
+    // presets/interval/pick-days/monthly-weekday each had their own row.
     const rows = [
         [{ text: '📝 Edit Note/Text', callback_data: `prompt_edit_text:${reminderId}` }, { text: '🕒 Edit Time/Date', callback_data: `prompt_edit_time:${reminderId}` }],
-        [{ text: currentRecurring === null ? ' ✅ None' : 'None', callback_data: `setrec:${reminderId}:none` }, { text: currentRecurring === 'daily:1' ? '✅ Daily' : 'Daily', callback_data: `setrec:${reminderId}:daily:1` }],
-        [{ text: currentRecurring === 'weekly:1' ? '✅ Weekly' : 'Weekly', callback_data: `setrec:${reminderId}:weekly:1` }, { text: currentRecurring === 'monthly:1' ? '✅ Monthly' : 'Monthly', callback_data: `setrec:${reminderId}:monthly:1` }],
-        [{ text: `⚙️ Interval (${recType})`, callback_data: `unitmenu:${reminderId}` }, { text: `📅 Pick Days`, callback_data: `dowmenu:${reminderId}` }],
-        [{ text: currentRecurring && currentRecurring.startsWith('mdow:') ? `✅ ${recType}` : '🗓️ Monthly Weekday', callback_data: `mdowmenu:${reminderId}` }],
+        [{ text: `🔄 Repeat (${recType})`, callback_data: `recmenu:${reminderId}` }],
         [{ text: `🔁 Repeat Limit (${limitLabel})`, callback_data: `limitmenu:${reminderId}` }],
         [{ text: earlyOffset === 5 ? '✅ 5m ⏳' : '5m ⏳', callback_data: `setearly:${reminderId}:5` }, { text: earlyOffset === 10 ? '✅ 10m ⏳' : '10m ⏳', callback_data: `setearly:${reminderId}:10` }, { text: (earlyOffset && earlyOffset !== 5 && earlyOffset !== 10) ? `✅ ${earlyOffset}m ⏳` : 'Custom ⏳', callback_data: `prompt_early:${reminderId}` }, { text: !earlyOffset ? '✅ Off' : 'Off ❌', callback_data: `setearly:${reminderId}:0` }],
         [{ text: '⬅️ Back to Reminders', callback_data: 'menu:list' }]
     ];
 
     const richBlocks = [
-        { type: 'buttons', buttons: rows[0].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
-        { type: 'buttons', buttons: rows[1].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
-        { type: 'buttons', buttons: rows[2].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
-        { type: 'buttons', buttons: rows[3].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
-        { type: 'buttons', buttons: rows[4].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
-        { type: 'buttons', buttons: rows[5].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
-        { type: 'buttons', buttons: rows[6].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
+        ...rows.slice(0, -1).map(r => ({ type: 'buttons', buttons: r.map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' })),
         { type: 'divider' },
-        { type: 'buttons', buttons: rows[7].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
+        { type: 'buttons', buttons: rows[rows.length - 1].map(b => ({ text: b.text, callback_data: b.callback_data })), align: 'center' },
     ];
 
     return {
@@ -148,7 +141,7 @@ function getUnitMenuKeyboard(reminderId) {
         [{ text: '⏱️ Hours', callback_data: `nummenu:${reminderId}:hours` }, { text: '📅 Days', callback_data: `nummenu:${reminderId}:days` }],
         [{ text: '🗓️ Weeks', callback_data: `nummenu:${reminderId}:weeks` }, { text: '📆 Months', callback_data: `nummenu:${reminderId}:months` }],
         [{ text: '🎂 Years', callback_data: `nummenu:${reminderId}:years` }],
-        [{ text: '⬅️ Back to Edit', callback_data: `edit:${reminderId}` }]
+        [{ text: '⬅️ Back to Repeat', callback_data: `recmenu:${reminderId}` }]
     ];
 
     const richBlocks = [
@@ -210,7 +203,7 @@ function getDowMenuKeyboard(reminderId, currentRecurring) {
     const rows = [
         [d(1, 'Mon'), d(2, 'Tue'), d(3, 'Wed'), d(4, 'Thu')],
         [d(5, 'Fri'), d(6, 'Sat'), d(7, 'Sun')],
-        [{ text: '💾 Save / Back', callback_data: `edit:${reminderId}` }]
+        [{ text: '💾 Save / Back', callback_data: `recmenu:${reminderId}` }]
     ];
 
     const richBlocks = [
