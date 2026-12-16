@@ -144,8 +144,11 @@ async function expireDmMessage(userId, chatId, messageId, isCurrentTimer) {
 // messages (active still pointed at an older dashboard) and the calendar
 // never auto-vanished in DM. Deletes the superseded dashboard like
 // sendOrUpdateDashboard does, unless it belongs to a live wizard/edit.
+// Returns true when this surface is now the active menu message, false
+// when it was not registered (invalid/ephemeral, or the previous active
+// message belongs to a live wizard/edit prompt and must not be touched).
 async function activateDmSurface(userId, surface) {
-  if (!surface || surface.ephemeral || !surface.messageId) return;
+  if (!surface || surface.ephemeral || !surface.messageId) return false;
   const previousMsgId = await getActiveMenuMsgId(userId);
   if (previousMsgId && !messageIdsEqual(previousMsgId, surface.messageId)) {
     const ownedByWizard = messageIdsEqual(
@@ -156,10 +159,11 @@ async function activateDmSurface(userId, surface) {
       pendingEditSurfacesBounded.get(userId)?.messageId,
       previousMsgId
     );
-    if (ownedByWizard || ownedByEdit) return;
+    if (ownedByWizard || ownedByEdit) return false;
     await deleteTelegramMessage(userId, previousMsgId);
   }
   await setActiveMenuMsgId(userId, surface.messageId);
+  return true;
 }
 
 async function expireDmSurface(userId, surface, isCurrentTimer) {
@@ -180,6 +184,36 @@ async function expireDmSurface(userId, surface, isCurrentTimer) {
   );
 }
 
+// Arm the standard 30s DM vanish for a surface rendered outside the
+// callback preamble (which arms dm_dashboard on every button tap).
+// Text-command screens (help, tz picker, unparseable…) and terminal
+// wizard screens (created/cancelled) previously armed nothing — their
+// wizard/preamble timers had been cleared — so they stayed in DM
+// forever. Registers the surface as active first (superseding the old
+// dashboard, unless a live wizard/edit owns it) so expireDmMessage's
+// stale-active guard passes. DM surfaces only, like resetDmPromptTimer.
+async function armDmSurfaceVanish(userId, surface) {
+  if (
+    !surface ||
+    surface.ephemeral ||
+    surface.chatId !== userId ||
+    !surface.messageId
+  ) {
+    return false;
+  }
+  if (!(await activateDmSurface(userId, surface))) return false;
+  const timerKey = `dm_dashboard_${userId}`;
+  clearMenuTimer(timerKey);
+  resetMenuTimer(timerKey, async (isCurrentTimer) => {
+    try {
+      await expireDmSurface(userId, surface, isCurrentTimer);
+    } catch (err) {
+      console.error('Failed to auto-delete DM surface:', err);
+    }
+  });
+  return true;
+}
+
 function resetWizardTimer(userId, state, timeoutMs = 30 * 1000) {
   clearWizardTimer(userId);
   if (state.surface?.chatId === userId) clearDmPromptTimer(userId);
@@ -191,11 +225,25 @@ function resetWizardTimer(userId, state, timeoutMs = 30 * 1000) {
     wizardStateBounded.delete(userId);
     if (state.surface) {
       try {
-        await expireDmSurface(
-          userId,
-          state.surface,
-          () => !wizardTimers.has(userId)
-        );
+        if (state.surface.ephemeral || !state.surface.messageId) {
+          await expireDmSurface(
+            userId,
+            state.surface,
+            () => !wizardTimers.has(userId)
+          );
+        } else if (!wizardTimers.has(userId)) {
+          // Force-delete the abandoned wizard prompt. Wizard surfaces
+          // started by text command or inline result may never have been
+          // registered as active (a stale dashboard id may still be), so
+          // expireDmMessage's stale-active guard would skip deletion and
+          // orphan the prompt. State identity was verified above, and
+          // clearActiveMenuMsgId only clears when it still points here.
+          await deleteTelegramMessage(
+            state.surface.chatId,
+            state.surface.messageId
+          );
+          await clearActiveMenuMsgId(userId, state.surface.messageId);
+        }
       } catch {}
     }
     if (state.iMsgId) {
@@ -1686,6 +1734,9 @@ app.post('/webhook', async (req, res) => {
             if (state.surface) state.surface.richContent = true;
             delete state.iMsgId;
             wizardStateBounded.set(userId, state);
+            if (state.surface) {
+              await activateDmSurface(userId, state.surface);
+            }
           }
         }
 
@@ -1916,12 +1967,13 @@ app.post('/webhook', async (req, res) => {
             null
           );
         } else {
-          await beginPrivateSurface(
+          const surface = await beginPrivateSurface(
             message,
             userId,
             '⚠️ Reminder text is too long\\. Please keep it under 500 characters\\.',
             null
           );
+          if (surface) await armDmSurfaceVanish(userId, surface);
         }
         await removeUserInput(message, userId);
         return res.sendStatus(200);
@@ -2122,7 +2174,10 @@ app.post('/webhook', async (req, res) => {
             richButtons([richButton('🌐 UTC', 'settz:UTC', 'link')]),
           ]);
           const surface = await beginRichSurface(message, userId, tzRich);
-          if (surface) await removeUserInput(message, userId);
+          if (surface) {
+            await removeUserInput(message, userId);
+            await armDmSurfaceVanish(userId, surface);
+          }
         }
         return res.sendStatus(200);
       } else if (text.toLowerCase() === 'create') {
@@ -2153,6 +2208,9 @@ app.post('/webhook', async (req, res) => {
           originalChatId: isGroupChat(message.chat) ? userId : chatId,
         };
         wizardStateBounded.set(userId, wizState);
+        // Supersede any previous dashboard (its timer is cleared by the
+        // wizard) and register this surface as active so expiry finds it.
+        await activateDmSurface(userId, surface);
         resetWizardTimer(userId, wizState);
         await removeUserInput(message, userId);
         return res.sendStatus(200);
@@ -2172,7 +2230,10 @@ app.post('/webhook', async (req, res) => {
           ),
         ]);
         const surface = await beginRichSurface(message, userId, helpRich);
-        if (surface) await removeUserInput(message, userId);
+        if (surface) {
+          await removeUserInput(message, userId);
+          await armDmSurfaceVanish(userId, surface);
+        }
         return res.sendStatus(200);
       } else if (text.toLowerCase() === '/cancel') {
         const state = wizardStateBounded.get(userId);
@@ -2182,20 +2243,22 @@ app.post('/webhook', async (req, res) => {
         pendingEditSurfacesBounded.delete(userId);
         await setPendingEdit(userId, null);
         clearUserPendingState(userId);
-        if (state?.surface || pendingSurface) {
+        let cancelledSurface = state?.surface || pendingSurface;
+        if (cancelledSurface) {
           await editSurface(
-            state?.surface || pendingSurface,
+            cancelledSurface,
             '✅ Operation cancelled\\. No changes were saved\\.',
             null
           );
         } else {
-          await beginPrivateSurface(
+          cancelledSurface = await beginPrivateSurface(
             message,
             userId,
             '✅ Operation cancelled\\. No changes were saved\\.',
             null
           );
         }
+        await armDmSurfaceVanish(userId, cancelledSurface);
         await removeUserInput(message, userId);
         return res.sendStatus(200);
       } else if (
@@ -2260,7 +2323,7 @@ app.post('/webhook', async (req, res) => {
             dashData.richMessage
           );
         } else {
-          await sendRichMessage(
+          const sent = await sendRichMessage(
             userId,
             buildRichMessage([
               richHeading('⚠️ Could not detect timezone', 5),
@@ -2282,6 +2345,12 @@ app.post('/webhook', async (req, res) => {
               richButtons([richButton('🌐 UTC', 'settz:UTC', 'link')]),
             ])
           );
+          if (sent) {
+            await armDmSurfaceVanish(
+              userId,
+              surfaceFromTelegramMessage(sent, userId)
+            );
+          }
         }
         await removeUserInput(message, userId);
         return res.sendStatus(200);
@@ -2294,7 +2363,7 @@ app.post('/webhook', async (req, res) => {
         if (typeof chatId !== 'undefined' && typeof msgId !== 'undefined') {
           await deleteTelegramMessage(chatId, msgId);
         }
-        await beginRichSurface(
+        const surface = await beginRichSurface(
           message,
           userId,
           buildRichMessage([
@@ -2311,6 +2380,7 @@ app.post('/webhook', async (req, res) => {
           ]),
           null
         );
+        if (surface) await armDmSurfaceVanish(userId, surface);
         await removeUserInput(message, userId);
         return res.sendStatus(200);
       }
@@ -2525,6 +2595,7 @@ app.post('/webhook', async (req, res) => {
               : chatId,
           };
           wizardStateBounded.set(userId, wizState);
+          if (surface) await activateDmSurface(userId, surface);
           resetWizardTimer(userId, wizState, 120 * 1000);
         }
         if (inlineMsgId && !callbackSurface) {
@@ -3006,6 +3077,10 @@ app.post('/webhook', async (req, res) => {
           ]);
           if (state.surface) {
             await editRichSurface(state.surface, createdRich);
+            // The wizard timer is gone and the preamble's dm timer was
+            // cleared by resetWizardTimer, so without this the Created
+            // screen stays in DM forever.
+            await armDmSurfaceVanish(userId, state.surface);
           }
           if (state.iMsgId) {
             try {
@@ -3038,6 +3113,9 @@ app.post('/webhook', async (req, res) => {
         ]);
         if (state?.surface) {
           await editRichSurface(state.surface, cancelledRich);
+          // Same orphan class as wizard_confirm: wizard timer cleared
+          // (and clearUserPendingState killed the preamble dm timer).
+          await armDmSurfaceVanish(userId, state.surface);
         }
         if (state?.iMsgId) {
           try {
@@ -3052,6 +3130,7 @@ app.post('/webhook', async (req, res) => {
           }
         } else if (callbackSurface) {
           await editRichCallbackSurface(cancelledRich);
+          await armDmSurfaceVanish(userId, callbackSurface);
         } else if (inlineMsgId) {
           await editInlineRichMessage(inlineMsgId, cancelledRich);
         }
@@ -3378,6 +3457,7 @@ app.post('/webhook', async (req, res) => {
             prefillDate: calDt,
           };
           wizardStateBounded.set(userId, wizState);
+          if (surface) await activateDmSurface(userId, surface);
           resetWizardTimer(userId, wizState, 120 * 1000);
           await editInlineRichMessage(
             callbackQuery.inline_message_id,
@@ -3687,6 +3767,11 @@ app.post('/webhook', async (req, res) => {
                 r.early_offset
               )
             );
+            // Normally the preamble dm timer covers this; re-arming also
+            // covers arriving here with a live wizard, whose
+            // resetWizardTimer cleared that timer (and this branch just
+            // deleted the wizard, so activation is safe).
+            await armDmSurfaceVanish(userId, callbackSurface);
           }
           return res.sendStatus(200);
         }
@@ -4601,6 +4686,15 @@ app.post('/webhook', async (req, res) => {
 
         if (iMsgId) {
           await editInlineRichMessage(iMsgId, dashData.richMessage);
+          const inlineTimerKey = `inline_${iMsgId}`;
+          clearMenuTimer(inlineTimerKey);
+          resetMenuTimer(inlineTimerKey, async () => {
+            try {
+              await collapseInlineMessage(iMsgId);
+            } catch (err) {
+              console.error('Failed to auto-collapse inline list:', err);
+            }
+          });
         }
       } else if (selectedResultId === 'show_calendar_inline') {
         const userTz = (await getUserTimezone(userId)) || 'America/Chicago';
@@ -4664,6 +4758,7 @@ app.post('/webhook', async (req, res) => {
             originalChatId: null,
           };
           wizardStateBounded.set(userId, wizState);
+          if (surface) await activateDmSurface(userId, surface);
           resetWizardTimer(userId, wizState, 120 * 1000);
           await editInlineRichMessage(
             iMsgId,
@@ -4689,6 +4784,21 @@ app.post('/webhook', async (req, res) => {
               ]),
             ])
           );
+          // The inline placeholder had no collapse timer on this path
+          // (the wizard_new callback path arms one) — arm it like the
+          // other chosen-result inline screens.
+          const inlineTimerKey = `inline_${iMsgId}`;
+          clearMenuTimer(inlineTimerKey);
+          resetMenuTimer(inlineTimerKey, async () => {
+            try {
+              await collapseInlineMessage(iMsgId);
+            } catch (err) {
+              console.error(
+                'Failed to auto-collapse inline wizard message:',
+                err
+              );
+            }
+          });
         }
       }
     }
