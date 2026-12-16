@@ -246,6 +246,24 @@ async function answerCallbackQuery(
   });
 }
 
+// Point the bot's menu button (private chats) at a Mini App. Opt-in:
+// replacing the commands menu is a UX choice, so index.js only calls
+// this when MINIAPP_SET_MENU_BUTTON=1. Returns true on success.
+async function setChatMenuButton(url, text = 'Reminders') {
+  const result = await callTelegram(
+    'setChatMenuButton',
+    {
+      menu_button: {
+        type: 'web_app',
+        text,
+        web_app: { url },
+      },
+    },
+    'set chat menu button'
+  );
+  return result !== null;
+}
+
 async function setEphemeralGroupCommands(commands) {
   return callTelegram(
     'setMyCommands',
@@ -408,6 +426,7 @@ module.exports = {
   answerCallbackQuery,
   answerInlineQuery,
   setEphemeralGroupCommands,
+  setChatMenuButton,
   formatTelegramHtml,
   fetchWithTimeout,
   sendRichMessage,

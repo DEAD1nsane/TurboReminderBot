@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Reminders</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <h1>☁️ Reminders</h1>
+      <p id="tzLabel" class="muted"></p>
+    </header>
+
+    <div id="demoNotice" class="notice" hidden>
+      Outside Telegram — data loads only with a dev account configured.
+      Open via the <code>app</code> command in the bot.
+    </div>
+    <div id="errorBanner" class="error" role="alert" hidden></div>
+
+    <nav class="tabs" aria-label="Views">
+      <button id="tabCalendar" class="tab active" type="button">📅 Calendar</button>
+      <button id="tabNew" class="tab" type="button">➕ New</button>
+    </nav>
+
+    <main>
+      <!-- ── Calendar view ─────────────────────────────────────── -->
+      <section id="calendarView">
+        <div class="month-nav">
+          <button id="prevMonth" class="nav-btn" type="button" aria-label="Previous month">◀</button>
+          <h2 id="monthLabel">…</h2>
+          <button id="nextMonth" class="nav-btn" type="button" aria-label="Next month">▶</button>
+        </div>
+        <button id="todayBtn" class="today-btn" type="button">🗓️ Today</button>
+
+        <div class="weekdays" aria-hidden="true">
+          <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
+        </div>
+        <div id="calendarGrid" class="calendar-grid" aria-label="Calendar"></div>
+
+        <div id="agenda" class="agenda">
+          <p class="muted">Tap a day to see reminders.</p>
+        </div>
+      </section>
+
+      <!-- ── Create / edit view (the wizard as a form) ─────────── -->
+      <section id="formView" hidden>
+        <h2 id="formHeading">➕ New Reminder</h2>
+        <form id="reminderForm">
+          <label class="field">
+            <span>📝 Title</span>
+            <input id="titleInput" type="text" maxlength="500" placeholder="buy milk, team meeting…" autocomplete="off" />
+          </label>
+
+          <label class="field">
+            <span>🕒 Time — or type it</span>
+            <input id="naturalInput" type="text" placeholder='e.g. tomorrow 5pm, in 2 hours' autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>…or pick it</span>
+            <input id="pickerInput" type="datetime-local" />
+          </label>
+          <p class="muted small">Typed time wins when both are filled. Times use your saved bot timezone.</p>
+
+          <fieldset class="field">
+            <legend>🔄 Repeat</legend>
+            <div class="chips" id="repeatChips">
+              <label><input type="radio" name="repeatKind" value="none" checked /> None</label>
+              <label><input type="radio" name="repeatKind" value="daily" /> Daily</label>
+              <label><input type="radio" name="repeatKind" value="weekly" /> Weekly</label>
+              <label><input type="radio" name="repeatKind" value="monthly" /> Monthly</label>
+              <label><input type="radio" name="repeatKind" value="yearly" /> Yearly</label>
+              <label><input type="radio" name="repeatKind" value="custom" /> ⚙️ Custom</label>
+              <label><input type="radio" name="repeatKind" value="dow" /> 📅 Pick days</label>
+              <label><input type="radio" name="repeatKind" value="mdow" /> 🗓️ Monthly weekday</label>
+            </div>
+
+            <div id="customRow" class="subrow" hidden>
+              <span>Every</span>
+              <input id="customValue" type="number" min="1" max="100000" step="1" value="3" inputmode="numeric" />
+              <select id="customUnit">
+                <option value="hours">hours</option>
+                <option value="days" selected>days</option>
+                <option value="weeks">weeks</option>
+                <option value="months">months</option>
+                <option value="years">years</option>
+              </select>
+            </div>
+
+            <div id="dowRow" class="subrow chips" hidden>
+              <label><input type="checkbox" class="dow-day" value="1" /> Mon</label>
+              <label><input type="checkbox" class="dow-day" value="2" /> Tue</label>
+              <label><input type="checkbox" class="dow-day" value="3" /> Wed</label>
+              <label><input type="checkbox" class="dow-day" value="4" /> Thu</label>
+              <label><input type="checkbox" class="dow-day" value="5" /> Fri</label>
+              <label><input type="checkbox" class="dow-day" value="6" /> Sat</label>
+              <label><input type="checkbox" class="dow-day" value="7" /> Sun</label>
+            </div>
+
+            <div id="mdowRow" class="subrow" hidden>
+              <span>Every</span>
+              <select id="mdowWeek">
+                <option value="1">1st</option>
+                <option value="2" selected>2nd</option>
+                <option value="3">3rd</option>
+                <option value="4">4th</option>
+                <option value="5">Last</option>
+              </select>
+              <select id="mdowDow">
+                <option value="1">Mon</option>
+                <option value="2">Tue</option>
+                <option value="3">Wed</option>
+                <option value="4" selected>Thu</option>
+                <option value="5">Fri</option>
+                <option value="6">Sat</option>
+                <option value="7">Sun</option>
+              </select>
+              <span>of each month</span>
+            </div>
+          </fieldset>
+
+          <fieldset class="field" id="countFieldset">
+            <legend>🔁 Repeat limit</legend>
+            <div class="chips">
+              <label><input type="radio" name="countMode" value="forever" checked /> Forever</label>
+              <label><input type="radio" name="countMode" value="custom" /> Times:</label>
+              <input id="countValue" type="number" min="1" step="1" value="10" inputmode="numeric" disabled />
+            </div>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend>⏳ Early warning</legend>
+            <div class="chips" id="earlyChips">
+              <label><input type="radio" name="earlyMode" value="off" checked /> Off</label>
+              <label><input type="radio" name="earlyMode" value="5" /> 5m</label>
+              <label><input type="radio" name="earlyMode" value="10" /> 10m</label>
+              <label><input type="radio" name="earlyMode" value="custom" /> Custom (min):</label>
+              <input id="earlyValue" type="number" min="1" step="1" value="15" inputmode="numeric" disabled />
+            </div>
+          </fieldset>
+
+          <div id="reviewSummary" class="review"></div>
+
+          <button id="submitBtn" class="primary-btn" type="submit">✅ Create Reminder</button>
+          <button id="cancelEditBtn" class="ghost-btn" type="button" hidden>✖️ Cancel editing</button>
+        </form>
+      </section>
+    </main>
+
+    <!-- ── Reminder detail sheet ───────────────────────────────── -->
+    <div id="detailSheet" class="sheet" hidden role="dialog" aria-modal="true">
+      <div class="sheet-card">
+        <h3 id="detailTitle"></h3>
+        <p id="detailMeta" class="muted"></p>
+        <div class="sheet-actions">
+          <button id="detailEditBtn" class="primary-btn" type="button">✏️ Edit</button>
+          <button id="detailDeleteBtn" class="danger-btn" type="button">🗑️ Delete</button>
+          <button id="detailCloseBtn" class="ghost-btn" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const path = require('path');
 
 const express = require('express');
 const { Pool } = require('pg');
@@ -22,6 +23,7 @@ const {
   deleteEphemeralMessage,
   answerCallbackQuery,
   setEphemeralGroupCommands,
+  setChatMenuButton,
   fetchWithTimeout,
   sendRichMessage,
   editRichMessage,
@@ -51,6 +53,14 @@ const {
   packListRows,
   listRowBudget,
 } = require('./lib/logic');
+const {
+  validateInitData,
+  normalizeRepeat,
+  parseRepeat,
+  normalizeTotalOccurrences,
+  normalizeEarlyWarning,
+  normalizeTitle,
+} = require('./lib/miniapp');
 
 const activityTimers = new Map();
 const pendingDeletes = new Set();
@@ -1086,6 +1096,352 @@ app.get('/health', async (req, res) => {
   }
 });
 
+// ── Mini App (calendar + wizard) ───────────────────────────────────────────
+// Static frontend at /app, JSON API at /api/miniapp/*. Auth is Telegram
+// initData validated server-side (see lib/miniapp.js); the user id comes
+// only from the signed payload. MINIAPP_DEV_USER_ID opts into a fixed
+// dev identity for browser testing — unset in production.
+function getMiniAppUrl() {
+  if (process.env.MINIAPP_URL) {
+    return process.env.MINIAPP_URL.replace(/\/+$/, '');
+  }
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
+    return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}/app`;
+  }
+  return null;
+}
+
+function miniFail(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+function authenticateMiniApp(req, res, next) {
+  const header =
+    req.get('X-Telegram-InitData') ||
+    req
+      .get('Authorization')
+      ?.replace(/^TelegramInitData\s+/i, '');
+  if (!header && process.env.MINIAPP_DEV_USER_ID) {
+    const devId = Number.parseInt(process.env.MINIAPP_DEV_USER_ID, 10);
+    if (Number.isInteger(devId) && devId > 0) {
+      req.miniUserId = devId;
+      req.miniUser = null;
+      return next();
+    }
+  }
+  if (!header) {
+    return res
+      .status(401)
+      .json({ error: 'Open this page from Telegram to sign in.' });
+  }
+  try {
+    const { userId, user } = validateInitData(
+      header,
+      process.env.TELEGRAM_BOT_TOKEN
+    );
+    req.miniUserId = userId;
+    req.miniUser = user;
+  } catch (err) {
+    return res.status(err.status || 401).json({ error: err.message });
+  }
+  if (!checkRateLimit(`miniapp:${req.miniUserId}`, 60, 1000)) {
+    return res.status(429).json({ error: 'Too many requests. Slow down.' });
+  }
+  return next();
+}
+
+function serializeMiniAppReminder(row, zone) {
+  const dt = DateTime.fromJSDate(new Date(row.remind_at)).setZone(zone);
+  return {
+    id: row.id,
+    title: stripMarkdownLinks(row.text),
+    remindAt: dt.toJSDate().toISOString(),
+    remindAtLocal: dt.toFormat("yyyy-MM-dd'T'HH:mm"),
+    timeLabel: dt.toFormat("EEE, MMM d 'at' h:mm a"),
+    recurring: row.recurring || null,
+    repeat: parseRepeat(row.recurring || null),
+    repeatLabel: formatRepeatText(row.recurring || null),
+    totalOccurrences: row.total_occurrences ?? null,
+    currentOccurrence: row.current_occurrence ?? 0,
+    earlyOffset: row.early_offset ?? null,
+  };
+}
+
+// Natural-language time ("tomorrow 5pm") via the same parser the chat
+// wizard uses, or a datetime-local value interpreted as wall time in
+// the user's saved timezone (the device clock in the app may differ).
+function resolveMiniAppDateTime(body, zone) {
+  const natural =
+    typeof body.naturalTime === 'string' ? body.naturalTime.trim() : '';
+  if (natural) {
+    const parsed = parseFlexibleDate(natural, zone);
+    if (!parsed) {
+      throw miniFail(
+        `Could not understand "${natural}". Try a picker time or e.g. "tomorrow 5pm".`
+      );
+    }
+    return parsed.date;
+  }
+  const value =
+    typeof body.dateTimeLocal === 'string' ? body.dateTimeLocal.trim() : '';
+  const match = value.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
+  );
+  if (!match) {
+    throw miniFail('Please pick a date and time.');
+  }
+  const dt = DateTime.fromISO(value, { zone });
+  if (
+    !dt.isValid ||
+    dt.year !== Number(match[1]) ||
+    dt.month !== Number(match[2]) ||
+    dt.day !== Number(match[3]) ||
+    dt.hour !== Number(match[4]) ||
+    dt.minute !== Number(match[5])
+  ) {
+    throw miniFail('Please pick a valid date and time.');
+  }
+  if (dt <= DateTime.now().setZone(zone)) {
+    throw miniFail('That time is already past — pick a future time.');
+  }
+  return dt.toJSDate();
+}
+
+function miniAppError(res, err) {
+  const status = err.status || 400;
+  if (status >= 500) console.error('[MINIAPP] error:', err);
+  return res.status(status).json({ error: err.message || 'Request failed.' });
+}
+
+app.use(
+  '/app',
+  express.static(path.join(__dirname, 'public', 'miniapp'), {
+    index: 'index.html',
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    },
+  })
+);
+
+app.get('/api/miniapp/me', authenticateMiniApp, async (req, res) => {
+  try {
+    const timezone =
+      (await getUserTimezone(req.miniUserId)) || 'America/Chicago';
+    return res.json({
+      userId: req.miniUserId,
+      firstName: req.miniUser?.first_name || null,
+      timezone,
+    });
+  } catch (err) {
+    return miniAppError(res, err);
+  }
+});
+
+app.get('/api/miniapp/calendar', authenticateMiniApp, async (req, res) => {
+  try {
+    const year = Number.parseInt(req.query.year || '', 10);
+    const month = Number.parseInt(req.query.month || '', 10);
+    if (
+      !Number.isInteger(year) ||
+      year < 1970 ||
+      year > 2100 ||
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12
+    ) {
+      throw miniFail('Invalid month.');
+    }
+    const zone =
+      (await getUserTimezone(req.miniUserId)) || 'America/Chicago';
+    const monthStart = DateTime.fromObject({ year, month, day: 1 }, { zone });
+    const start = monthStart.startOf('month').toJSDate();
+    const end = monthStart.endOf('month').toJSDate();
+    const result = await pool.query(
+      'SELECT id, text, remind_at, recurring, total_occurrences, current_occurrence, early_offset FROM reminders WHERE user_id = $1 AND sent = FALSE AND remind_at <= $2 ORDER BY remind_at ASC',
+      [req.miniUserId, end]
+    );
+    const byDay = {};
+    for (const row of result.rows) {
+      const occurrences = expandReminderOccurrences(
+        {
+          remindAt: row.remind_at,
+          recurring: row.recurring,
+          totalOccurrences: row.total_occurrences,
+          currentOccurrence: row.current_occurrence,
+        },
+        start,
+        end,
+        zone
+      );
+      for (const occ of occurrences) {
+        const dt = DateTime.fromJSDate(occ).setZone(zone);
+        const key = dt.toFormat('yyyy-MM-dd');
+        byDay[key] ||= [];
+        byDay[key].push({
+          id: row.id,
+          title: stripMarkdownLinks(row.text),
+          occurrenceAt: dt.toJSDate().toISOString(),
+          timeLabel: dt.toFormat('h:mm a'),
+          recurring: row.recurring || null,
+          repeatLabel: formatRepeatText(row.recurring || null),
+          earlyOffset: row.early_offset ?? null,
+        });
+      }
+    }
+    for (const key of Object.keys(byDay)) {
+      byDay[key].sort((a, b) => a.occurrenceAt.localeCompare(b.occurrenceAt));
+    }
+    return res.json({
+      year,
+      month,
+      monthName: monthStart.toFormat('MMMM yyyy'),
+      daysInMonth: monthStart.daysInMonth,
+      today: DateTime.now().setZone(zone).toFormat('yyyy-MM-dd'),
+      timezone: zone,
+      byDay,
+    });
+  } catch (err) {
+    return miniAppError(res, err);
+  }
+});
+
+app.get('/api/miniapp/reminders/:id', authenticateMiniApp, async (req, res) => {
+  try {
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw miniFail('Invalid reminder.', 404);
+    const zone =
+      (await getUserTimezone(req.miniUserId)) || 'America/Chicago';
+    const result = await pool.query(
+      'SELECT * FROM reminders WHERE id = $1 AND user_id = $2',
+      [id, req.miniUserId]
+    );
+    if (!result.rows.length) throw miniFail('Reminder not found.', 404);
+    return res.json(serializeMiniAppReminder(result.rows[0], zone));
+  } catch (err) {
+    return miniAppError(res, err);
+  }
+});
+
+app.post('/api/miniapp/reminders', authenticateMiniApp, async (req, res) => {
+  try {
+    const zone =
+      (await getUserTimezone(req.miniUserId)) || 'America/Chicago';
+    const title = normalizeTitle(req.body?.title);
+    const remindAt = resolveMiniAppDateTime(req.body || {}, zone);
+    const recurring = normalizeRepeat(req.body?.repeat);
+    const totalOccurrences = normalizeTotalOccurrences(
+      req.body?.totalOccurrences,
+      recurring
+    );
+    const earlyOffset = normalizeEarlyWarning(req.body?.earlyWarning);
+    const inserted = await pool.query(
+      'INSERT INTO reminders (user_id, chat_id, text, remind_at, recurring, total_occurrences, early_offset) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+      [
+        req.miniUserId,
+        req.miniUserId,
+        title,
+        remindAt,
+        recurring,
+        totalOccurrences,
+        earlyOffset,
+      ]
+    );
+    return res
+      .status(201)
+      .json(serializeMiniAppReminder(inserted.rows[0], zone));
+  } catch (err) {
+    return miniAppError(res, err);
+  }
+});
+
+app.patch('/api/miniapp/reminders/:id', authenticateMiniApp, async (req, res) => {
+  try {
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw miniFail('Invalid reminder.', 404);
+    const zone =
+      (await getUserTimezone(req.miniUserId)) || 'America/Chicago';
+    const existing = await pool.query(
+      'SELECT * FROM reminders WHERE id = $1 AND user_id = $2',
+      [id, req.miniUserId]
+    );
+    if (!existing.rows.length) throw miniFail('Reminder not found.', 404);
+    const row = existing.rows[0];
+    const body = req.body || {};
+    const sets = [];
+    const values = [];
+    const addSet = (column, value) => {
+      values.push(value);
+      sets.push(`${column} = $${values.length}`);
+    };
+
+    let resultingRecurring = row.recurring || null;
+    if ('title' in body) addSet('text', normalizeTitle(body.title));
+    let timeChanged = false;
+    if (
+      (typeof body.naturalTime === 'string' && body.naturalTime.trim()) ||
+      (typeof body.dateTimeLocal === 'string' && body.dateTimeLocal.trim())
+    ) {
+      addSet('remind_at', resolveMiniAppDateTime(body, zone));
+      timeChanged = true;
+    }
+    if ('repeat' in body) {
+      resultingRecurring = normalizeRepeat(body.repeat);
+      addSet('recurring', resultingRecurring);
+    }
+    if ('totalOccurrences' in body) {
+      addSet(
+        'total_occurrences',
+        normalizeTotalOccurrences(body.totalOccurrences, resultingRecurring)
+      );
+    } else if ('repeat' in body && !resultingRecurring) {
+      addSet('total_occurrences', null);
+    }
+    if ('earlyWarning' in body) {
+      addSet('early_offset', normalizeEarlyWarning(body.earlyWarning));
+      sets.push('early_alert_sent = FALSE');
+    }
+    if (timeChanged && row.sent) {
+      // Editing the time of an already-fired reminder revives it.
+      sets.push('sent = FALSE');
+    }
+    if (!sets.length) throw miniFail('Nothing to update.');
+
+    values.push(id, req.miniUserId);
+    const updated = await pool.query(
+      `UPDATE reminders SET ${sets.join(', ')} WHERE id = $${values.length - 1} AND user_id = $${values.length} RETURNING *`,
+      values
+    );
+    return res.json(serializeMiniAppReminder(updated.rows[0], zone));
+  } catch (err) {
+    return miniAppError(res, err);
+  }
+});
+
+app.delete(
+  '/api/miniapp/reminders/:id',
+  authenticateMiniApp,
+  async (req, res) => {
+    try {
+      const id = Number.parseInt(req.params.id, 10);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw miniFail('Invalid reminder.', 404);
+      }
+      const deleted = await pool.query(
+        'DELETE FROM reminders WHERE id = $1 AND user_id = $2',
+        [id, req.miniUserId]
+      );
+      if (!deleted.rowCount) throw miniFail('Reminder not found.', 404);
+      return res.json({ ok: true });
+    } catch (err) {
+      return miniAppError(res, err);
+    }
+  }
+);
+
 const server = app.listen(PORT, '0.0.0.0', () =>
   console.log(`Server listening on port ${PORT}`)
 );
@@ -1130,6 +1486,24 @@ setEphemeralGroupCommands([
     console.log('Ephemeral group commands registered.');
   }
 });
+
+// Optional: MINIAPP_SET_MENU_BUTTON=1 points the private-chat menu
+// button at the mini app (replacing the commands menu there — hence
+// opt-in). The `app` text command works without it.
+if (process.env.MINIAPP_SET_MENU_BUTTON === '1') {
+  const miniAppUrl = getMiniAppUrl();
+  if (miniAppUrl) {
+    setChatMenuButton(miniAppUrl, '☁️ Reminders')
+      .then((ok) => {
+        if (ok) console.log(`[MINIAPP] Menu button set to ${miniAppUrl}`);
+      })
+      .catch((err) => console.error('[MINIAPP] Menu button failed:', err));
+  } else {
+    console.warn(
+      '[MINIAPP] MINIAPP_SET_MENU_BUTTON=1 but no MINIAPP_URL/RAILWAY_PUBLIC_DOMAIN'
+    );
+  }
+}
 
 const isInternalHost =
   process.env.DATABASE_URL &&
@@ -2214,6 +2588,36 @@ app.post('/webhook', async (req, res) => {
         resetWizardTimer(userId, wizState);
         await removeUserInput(message, userId);
         return res.sendStatus(200);
+      } else if (
+        text.toLowerCase() === 'app' ||
+        text.toLowerCase() === '/app'
+      ) {
+        const miniAppUrl = getMiniAppUrl();
+        if (miniAppUrl) {
+          await sendTelegramMessage(
+            userId,
+            '☁️ Open your reminders mini app — calendar and create in one place:',
+            {
+              inline_keyboard: [
+                [
+                  {
+                    text: '🚀 Open Reminders App',
+                    web_app: { url: miniAppUrl },
+                  },
+                ],
+              ],
+            }
+          );
+        } else {
+          await sendTelegramMessage(
+            userId,
+            '⚠️ The mini app is not configured yet (no public URL known).',
+            null,
+            5000
+          );
+        }
+        await removeUserInput(message, userId);
+        return res.sendStatus(200);
       } else if (text.toLowerCase() === '/help') {
         const helpRich = buildRichMessage([
           richHeading('🤖 Bot Commands & Usage', 1),
@@ -2224,6 +2628,7 @@ app.post('/webhook', async (req, res) => {
           ),
           richParagraph('/reminders — Show your active reminders'),
           richParagraph('/calendar — View reminders in calendar'),
+          richParagraph('app — Open the reminders mini app (calendar + create)'),
           richDivider(),
           richParagraph(
             'Or just type a natural reminder like:\nreminder tomorrow 5pm buy milk'
