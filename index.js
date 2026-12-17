@@ -1117,40 +1117,127 @@ function miniFail(message, status = 400) {
   return err;
 }
 
-function authenticateMiniApp(req, res, next) {
-  const header =
-    req.get('X-Telegram-InitData') ||
-    req
-      .get('Authorization')
-      ?.replace(/^TelegramInitData\s+/i, '');
-  if (!header && process.env.MINIAPP_DEV_USER_ID) {
-    const devId = Number.parseInt(process.env.MINIAPP_DEV_USER_ID, 10);
-    if (Number.isInteger(devId) && devId > 0) {
-      req.miniUserId = devId;
-      req.miniUser = null;
-      return next();
-    }
-  }
-  if (!header) {
-    return res
-      .status(401)
-      .json({ error: 'Open this page from Telegram to sign in.' });
-  }
+function hashMiniAppToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+// Inline-mode launches carry NO signed initData (Telegram docs:
+// WebAppInitData is empty when launched from inline mode), so the
+// inline handler — which does know InlineQuery.from — mints a
+// single-use, 5-minute launch token bound to that user (stored
+// hashed) and embeds it in the button URL. The frontend exchanges
+// it for a 24h session token (see POST /api/miniapp/exchange).
+async function buildMiniAppLaunchUrl(userId) {
+  const base = getMiniAppUrl();
+  if (!base) return null;
   try {
-    const { userId, user } = validateInitData(
-      header,
-      process.env.TELEGRAM_BOT_TOKEN
+    const token = crypto.randomBytes(32).toString('hex');
+    await pool.query(
+      'INSERT INTO miniapp_tokens (token_hash, user_id, kind, expires_at) VALUES ($1, $2, $3, $4)',
+      [hashMiniAppToken(token), userId, 'launch', new Date(Date.now() + 5 * 60 * 1000)]
     );
-    req.miniUserId = userId;
-    req.miniUser = user;
+    return `${base}${base.includes('?') ? '&' : '?'}launch_token=${token}`;
   } catch (err) {
-    return res.status(err.status || 401).json({ error: err.message });
+    console.error('[MINIAPP] launch token mint failed:', err);
+    return base;
+  }
+}
+
+async function authenticateMiniApp(req, res, next) {
+  const authorization = req.get('Authorization') || '';
+  const bearer = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (bearer) {
+    try {
+      const row = await pool.query(
+        "SELECT user_id FROM miniapp_tokens WHERE token_hash = $1 AND kind = 'session' AND expires_at > NOW()",
+        [hashMiniAppToken(bearer)]
+      );
+      if (!row.rows.length) {
+        return res
+          .status(401)
+          .json({ error: 'Session expired. Reopen the mini app.' });
+      }
+      req.miniUserId = row.rows[0].user_id;
+      req.miniUser = null;
+    } catch (err) {
+      console.error('[MINIAPP] session lookup failed:', err);
+      return res.status(500).json({ error: 'Sign-in lookup failed.' });
+    }
+  } else {
+    const header =
+      req.get('X-Telegram-InitData') ||
+      authorization.replace(/^TelegramInitData\s+/i, '');
+    if (!header && process.env.MINIAPP_DEV_USER_ID) {
+      const devId = Number.parseInt(process.env.MINIAPP_DEV_USER_ID, 10);
+      if (Number.isInteger(devId) && devId > 0) {
+        req.miniUserId = devId;
+        req.miniUser = null;
+      }
+    }
+    if (!req.miniUserId) {
+      if (!header) {
+        return res
+          .status(401)
+          .json({ error: 'Open this page from Telegram to sign in.' });
+      }
+      try {
+        const { userId, user } = validateInitData(
+          header,
+          process.env.TELEGRAM_BOT_TOKEN
+        );
+        req.miniUserId = userId;
+        req.miniUser = user;
+      } catch (err) {
+        return res.status(err.status || 401).json({ error: err.message });
+      }
+    }
   }
   if (!checkRateLimit(`miniapp:${req.miniUserId}`, 60, 1000)) {
     return res.status(429).json({ error: 'Too many requests. Slow down.' });
   }
   return next();
 }
+
+// Exchange a single-use inline launch token for a session token.
+app.post('/api/miniapp/exchange', async (req, res) => {
+  try {
+    if (!checkRateLimit(`miniapp-exchange:${req.ip}`, 10, 60000)) {
+      return res.status(429).json({ error: 'Too many attempts. Try again shortly.' });
+    }
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      throw miniFail('Launch token invalid or expired. Reopen the mini app.', 401);
+    }
+    await pool
+      .query(
+        "DELETE FROM miniapp_tokens WHERE expires_at < NOW() - INTERVAL '1 day'"
+      )
+      .catch(() => {});
+    const claimed = await pool.query(
+      `UPDATE miniapp_tokens SET used_at = NOW()
+       WHERE token_hash = $1 AND kind = 'launch' AND used_at IS NULL AND expires_at > NOW()
+       RETURNING user_id`,
+      [hashMiniAppToken(token)]
+    );
+    if (!claimed.rows.length) {
+      throw miniFail('Launch token invalid or expired. Reopen the mini app.', 401);
+    }
+    const userId = claimed.rows[0].user_id;
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    await pool.query(
+      'INSERT INTO miniapp_tokens (token_hash, user_id, kind, expires_at) VALUES ($1, $2, $3, $4)',
+      [
+        hashMiniAppToken(sessionToken),
+        userId,
+        'session',
+        new Date(Date.now() + 24 * 60 * 60 * 1000),
+      ]
+    );
+    return res.json({ sessionToken, userId });
+  } catch (err) {
+    return miniAppError(res, err);
+  }
+});
 
 function serializeMiniAppReminder(row, zone) {
   const dt = DateTime.fromJSDate(new Date(row.remind_at)).setZone(zone);
@@ -1565,6 +1652,19 @@ async function initDb() {
             ALTER TABLE reminders ADD COLUMN IF NOT EXISTS current_occurrence INT DEFAULT 0;
             ALTER TABLE reminders ADD COLUMN IF NOT EXISTS early_offset INT DEFAULT NULL;
             ALTER TABLE reminders ADD COLUMN IF NOT EXISTS early_alert_sent BOOLEAN DEFAULT FALSE;
+        `);
+
+    // Inline-mode mini app launches carry no signed initData, so the
+    // inline handler mints a single-use launch token (user-bound,
+    // 5-min expiry, stored hashed) exchanged for a session token.
+    await pool.query(`
+            CREATE TABLE IF NOT EXISTS miniapp_tokens (
+            token_hash TEXT PRIMARY KEY,
+            user_id BIGINT NOT NULL,
+            kind TEXT NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            used_at TIMESTAMPTZ DEFAULT NULL
+            );
         `);
     console.log('Database initialized successfully!');
   } catch (err) {
@@ -3977,7 +4077,7 @@ app.post('/webhook', async (req, res) => {
         await answerCallbackQuery(callbackQuery.id);
         await sendTelegramMessage(
           userId,
-          '☁️ Your reminders mini app — Create (wizard) first, Calendar second:',
+          '☁️ Your reminders mini app — Calendar first, Create second:',
           {
             inline_keyboard: [
               [
@@ -4991,17 +5091,21 @@ app.post('/webhook', async (req, res) => {
         console.log('[INLINE] Sending', results.length, 'results');
         // Button above the results that opens the mini app in place —
         // the group-capable inline launch path (InlineQueryResultsButton).
-        // Per-user initData keeps it scoped to whoever taps it.
-        const miniAppUrl = getMiniAppUrl();
+        // Inline launches carry no signed initData, so the URL carries
+        // a single-use launch token bound to this querier; the answer
+        // is personal + uncached so it can never be served to another
+        // user. The app exchanges it for a session token on load.
+        const miniAppLaunchUrl = await buildMiniAppLaunchUrl(userId);
         await answerInlineQuery(inlineQuery.id, results, {
-          button: miniAppUrl
+          isPersonal: true,
+          button: miniAppLaunchUrl
             ? {
                 // Plain String only (no entities/style/size/alignment
                 // in the API): all-caps + rocket for prominence, and
                 // U+2800 braille blanks (invisible, untrimmed width) as
                 // padding to nudge toward center on left-aligned clients.
                 text: '\u2800'.repeat(10) + '🚀 OPEN MINI APP',
-                web_app: { url: miniAppUrl },
+                web_app: { url: miniAppLaunchUrl },
               }
             : undefined,
         });

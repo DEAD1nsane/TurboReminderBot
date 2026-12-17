@@ -5,6 +5,16 @@ const tg =
     ? window.Telegram.WebApp
     : null;
 const initData = tg?.initData || '';
+// Inline-mode launches carry no signed initData; the button URL has a
+// single-use launch token instead, exchanged below for a session token.
+const launchToken =
+  new URLSearchParams(window.location.search).get('launch_token') || '';
+let sessionToken = '';
+try {
+  sessionToken = sessionStorage.getItem('miniapp_session') || '';
+} catch {
+  /* storage unavailable — exchange still works per-load */
+}
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -51,7 +61,7 @@ const state = {
   month: null,
   calendar: null,
   selectedDate: null,
-  view: 'form',
+  view: 'calendar',
   editingId: null,
   detail: null,
   submitting: false,
@@ -100,6 +110,7 @@ function toast(message) {
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (initData) headers['X-Telegram-InitData'] = initData;
+  else if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
   if (options.body) headers['Content-Type'] = 'application/json';
   const res = await fetch(path, {
     method: options.method || 'GET',
@@ -173,9 +184,9 @@ function updateChrome() {
       tg.MainButton.setText('➕ New Reminder');
       tg.MainButton.show();
     }
-    // Wizard is the landing page, so Back only appears for the detail
-    // sheet and when editing (returning to the calendar it came from).
-    const canGoBack = !!state.detail || (state.view === 'form' && !!state.editingId);
+    // Calendar is the landing page; Back appears over the detail
+    // sheet and on the form (returning to the calendar).
+    const canGoBack = !!state.detail || state.view === 'form';
     if (canGoBack) tg.BackButton.show();
     else tg.BackButton.hide();
   } catch {
@@ -731,9 +742,38 @@ if (tg) {
   els.demoNotice.hidden = false;
 }
 
+async function exchangeLaunchToken() {
+  const res = await fetch('/api/miniapp/exchange', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: launchToken }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.sessionToken) {
+    throw new Error(data.error || 'Sign-in failed. Reopen the mini app.');
+  }
+  sessionToken = data.sessionToken;
+  try {
+    sessionStorage.setItem('miniapp_session', sessionToken);
+  } catch {
+    /* ignore */
+  }
+  // Scrub the single-use token from the URL so it can't be reused/shared.
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('launch_token');
+    window.history.replaceState(null, '', url);
+  } catch {
+    /* ignore */
+  }
+}
+
 // ── Init ─────────────────────────────────────────────────────────────────
 (async function init() {
   try {
+    if (!initData && launchToken && !sessionToken) {
+      await exchangeLaunchToken();
+    }
     const me = await api('/api/miniapp/me');
     state.timezone = me.timezone || state.timezone;
     els.tzLabel.textContent = `${me.firstName ? `${me.firstName} · ` : ''}${state.timezone}`;
@@ -742,12 +782,12 @@ if (tg) {
     state.month = now.month;
     state.selectedDate = now.key;
     resetForm();
-    // Wizard is page 1: open on the form, calendar loads behind it.
-    showView('form');
+    // Calendar is page 1: open on it with today selected.
+    showView('calendar');
     await loadCalendar(now.year, now.month);
   } catch (err) {
     resetForm();
-    showView('form');
+    showView('calendar');
     els.monthLabel.textContent = 'Reminders';
     els.agenda.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     showError(err.message);
