@@ -5062,7 +5062,7 @@ app.post('/webhook', async (req, res) => {
           isPersonal: true,
           button: miniAppLaunchUrl
             ? {
-                text: '📆 𝗩𝗜𝗘𝗪 𝗖𝗔𝗟𝗘𝗡𝗗𝗔𝗥 + 𝗖𝗥𝗘𝗔𝗧𝗘 𝗥𝗘𝗠𝗜𝗡𝗗𝗘𝗥',
+                text: '📆 𝗖𝗔𝗟𝗘𝗡𝗗𝗔𝗥 + 𝗖𝗥𝗘𝗔𝗧𝗘 𝗥𝗘𝗠𝗜𝗡𝗗𝗘𝗥 ← Tap Here',
                 web_app: { url: miniAppLaunchUrl },
               }
             : undefined,
