@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --bg: var(--tg-theme-bg-color, #ffffff);
   --text: var(--tg-theme-text-color, #222222);
   --hint: var(--tg-theme-hint-color, #707579);
@@ -36,6 +37,20 @@ body.has-main-button {
 
 body.has-main-button .toast {
   bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
+
+/* In some Telegram WebViews the inherited body color resolves dark
+   (theme var not applied to inheritance), leaving headings/labels/
+   chips black-on-black while explicitly-colored elements render
+   correctly. Set color explicitly on everything text-bearing. */
+h1,
+h2,
+h3,
+.field > span,
+.field legend,
+.chips label,
+.review {
+  color: var(--text);
 }
   background: var(--bg);
   color: var(--text);
