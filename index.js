@@ -1951,7 +1951,6 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
         richDivider(),
         richButtons([
           richButton('➕ Create Reminder', 'wizard_new', 'success'),
-          richButton('📅 Calendar', 'menu:calendar', 'primary'),
         ]),
         richButtons([
           richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
@@ -2032,7 +2031,6 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
       richDivider(),
       richButtons([
         richButton('➕ New Reminder', 'wizard_new', 'success'),
-        richButton('📅 Calendar', 'menu:calendar', 'primary'),
       ]),
       richButtons([
         richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
@@ -2042,10 +2040,7 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
 
     const buttons = [
       ...inlineRows,
-      [
-        { text: '➕ New Reminder', callback_data: 'wizard_new' },
-        { text: '📅 Calendar', callback_data: 'menu:calendar' },
-      ],
+      [{ text: '➕ New Reminder', callback_data: 'wizard_new' }],
       ...(miniAppUrl
         ? [[{ text: '☁️ Open Mini App', web_app: { url: miniAppUrl } }]]
         : []),
