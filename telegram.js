@@ -413,6 +413,10 @@ async function answerInlineQuery(inlineQueryId, results, options = {}) {
   if (options.isPersonal !== undefined)
     payload.is_personal = options.isPersonal;
   if (options.nextOffset) payload.next_offset = options.nextOffset;
+  // InlineQueryResultsButton (shown above results). Unlike web_app
+  // InlineKeyboardButtons (private chats only, BUTTON_TYPE_INVALID in
+  // results), this web_app button is usable anywhere inline mode is.
+  if (options.button) payload.button = options.button;
   return callTelegram('answerInlineQuery', payload, 'answer inline query');
 }
 

@@ -5022,7 +5022,18 @@ app.post('/webhook', async (req, res) => {
         });
 
         console.log('[INLINE] Sending', results.length, 'results');
-        await answerInlineQuery(inlineQuery.id, results);
+        // Button above the results that opens the mini app in place —
+        // the group-capable inline launch path (InlineQueryResultsButton).
+        // Per-user initData keeps it scoped to whoever taps it.
+        const miniAppUrl = getMiniAppUrl();
+        await answerInlineQuery(inlineQuery.id, results, {
+          button: miniAppUrl
+            ? {
+                text: '☁️ Open Mini App',
+                web_app: { url: miniAppUrl },
+              }
+            : undefined,
+        });
       } catch (inlineErr) {
         console.error('[INLINE] Error handling inline query:', inlineErr);
       }
