@@ -4989,8 +4989,7 @@ app.post('/webhook', async (req, res) => {
           type: 'article',
           id: 'open_mini_app',
           title: '☁️ Open Mini App',
-          description:
-            'View calendar + create reminder — tap OPEN MINI APP above',
+          description: 'Tap the little 🚀 OPEN MINI APP above this',
           thumbnail_url:
             'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f680.png',
           thumb_width: 72,
@@ -5320,7 +5319,7 @@ app.post('/webhook', async (req, res) => {
                   text: [
                     {
                       type: 'subscript',
-                      text: '☁️ Tap OPEN MINI APP above to view your calendar and create reminders ↑',
+                      text: '☁️ Tap the little 🚀 OPEN MINI APP above this ↑',
                     },
                   ],
                 },
