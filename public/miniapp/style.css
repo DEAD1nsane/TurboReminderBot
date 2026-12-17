@@ -13,6 +13,13 @@
   box-sizing: border-box;
 }
 
+/* Author display rules (.sheet, .subrow, …) would otherwise override
+   the UA [hidden] rule and leave "hidden" elements visible — the
+   detail sheet was covering the app on open. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0 auto;
   max-width: 560px;

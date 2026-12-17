@@ -329,6 +329,21 @@ function closeDetail() {
   updateChrome();
 }
 
+// Native confirm() is suppressed in some Telegram WebViews; prefer
+// Telegram's own popup, fall back to confirm() outside Telegram.
+function confirmAction(message) {
+  if (tg?.showConfirm) {
+    return new Promise((resolve) => {
+      try {
+        tg.showConfirm(message, (ok) => resolve(!!ok));
+      } catch {
+        resolve(window.confirm(message));
+      }
+    });
+  }
+  return Promise.resolve(window.confirm(message));
+}
+
 // ── Form (create wizard / edit) ──────────────────────────────────────────
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const WEEK_LABELS = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th', 5: 'Last' };
@@ -631,7 +646,7 @@ els.detailEditBtn.addEventListener('click', () => {
 });
 els.detailDeleteBtn.addEventListener('click', async () => {
   if (!state.detail) return;
-  if (!window.confirm('Delete this reminder?')) return;
+  if (!(await confirmAction('Delete this reminder?'))) return;
   try {
     await api(`/api/miniapp/reminders/${state.detail.id}`, { method: 'DELETE' });
     closeDetail();
