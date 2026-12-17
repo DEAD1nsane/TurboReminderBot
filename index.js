@@ -4878,10 +4878,11 @@ app.post('/webhook', async (req, res) => {
           });
         }
 
-        // Replaces the old chat-wizard inline option: selecting this
-        // posts a message whose button opens the mini app directly
-        // (Create wizard is the app's landing page).
-        const miniAppUrl = getMiniAppUrl();
+        // Replaces the old chat-wizard inline option. NOTE: a web_app
+        // button inside an inline-query RESULT is rejected by Telegram
+        // (BUTTON_TYPE_INVALID) and kills the whole answer — so this
+        // result keeps the proven placeholder shape, and the chosen-
+        // result handler below sends the real web_app button to DM.
         results.push({
           type: 'article',
           id: 'open_mini_app',
@@ -4892,18 +4893,28 @@ app.post('/webhook', async (req, res) => {
           thumb_width: 72,
           thumb_height: 72,
           input_message_content: {
-            message_text: '☁️ Create a reminder in the mini app:',
+            rich_message: {
+              blocks: [
+                {
+                  type: 'paragraph',
+                  text: [
+                    {
+                      type: 'bold',
+                      text: [
+                        {
+                          type: 'subscript',
+                          text: '☁️ Opening mini app...',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
           },
           reply_markup: {
             inline_keyboard: [
-              miniAppUrl
-                ? [
-                    {
-                      text: '🚀 Open Reminders App',
-                      web_app: { url: miniAppUrl },
-                    },
-                  ]
-                : [{ text: '🔄 Loading...', callback_data: 'noop' }],
+              [{ text: '🔄 Loading...', callback_data: 'noop' }],
             ],
           },
         });
@@ -5175,11 +5186,26 @@ app.post('/webhook', async (req, res) => {
           });
         }
       } else if (selectedResultId === 'open_mini_app') {
-        // With a configured URL the posted message carries the web_app
-        // button itself, so selection needs no DM wizard any more.
-        // Fallback only (no public URL at query time, button was a noop
-        // placeholder): send the dashboard to DM like show_reminders_dm.
-        if (!getMiniAppUrl()) {
+        // Telegram rejects web_app buttons in inline-query results, so
+        // selection delivers the launcher to DM (same pattern as the
+        // old DM wizard / show_reminders_dm flows).
+        const miniAppUrl = getMiniAppUrl();
+        if (miniAppUrl) {
+          await sendTelegramMessage(
+            userId,
+            '☁️ Your reminders mini app — Create (wizard) first, Calendar second:',
+            {
+              inline_keyboard: [
+                [
+                  {
+                    text: '🚀 Open Reminders App',
+                    web_app: { url: miniAppUrl },
+                  },
+                ],
+              ],
+            }
+          );
+        } else {
           const userTz = (await getUserTimezone(userId)) || 'America/Chicago';
           const dashData = await getRemindersDashboardData(
             userId,
@@ -5193,19 +5219,33 @@ app.post('/webhook', async (req, res) => {
             null,
             dashData.richMessage
           );
-          if (iMsgId) {
-            await editInlineRichMessage(
-              iMsgId,
-              buildRichMessage([
-                richHeading('☁️ Reminders sent to your DM!', 6),
-              ])
-            ).catch(() => {});
-            const inlineTimerKey = `inline_${iMsgId}`;
-            clearMenuTimer(inlineTimerKey);
-            resetMenuTimer(inlineTimerKey, async () => {
+        }
+        if (iMsgId) {
+          await editInlineRichMessage(
+            iMsgId,
+            buildRichMessage([
+              richParagraph([
+                {
+                  type: 'bold',
+                  text: [
+                    {
+                      type: 'subscript',
+                      text: '☁️ Mini app button sent to your DM!',
+                    },
+                  ],
+                },
+              ]),
+            ])
+          ).catch(() => {});
+          const inlineTimerKey = `inline_${iMsgId}`;
+          clearMenuTimer(inlineTimerKey);
+          resetMenuTimer(
+            inlineTimerKey,
+            async () => {
               await collapseInlineMessage(iMsgId).catch(() => {});
-            });
-          }
+            },
+            10000
+          );
         }
       }
     }
