@@ -1935,7 +1935,6 @@ async function getRemindersForMonth(userId, year, month) {
 
 async function getRemindersDashboardData(userId, userTz, passedName = null) {
   try {
-    const miniAppUrl = getMiniAppUrl();
     let uName = passedName || 'Your';
     let titleName = uName === 'Your' ? 'Your' : `${uName}'s`;
 
@@ -1949,19 +1948,13 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
         richHeading(`📋 ${titleName} Active Reminders`, 1),
         richParagraph('📭 No active reminders found.'),
         richDivider(),
-        richButtons([
-          richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
-          richButton('✖️ Close', 'surface_close', 'danger'),
-        ]),
+        richButtons([richButton('✖️ Close', 'surface_close', 'danger')]),
       ]);
       return {
         text: `📋 **${titleName} Active Reminders:**\n━━━━━━━━━━━━━━━━━━\n\n*📭 No active reminders found.*`,
         keyboard: {
           inline_keyboard: [
             [{ text: '📭 No active reminders', callback_data: 'noop' }],
-            ...(miniAppUrl
-              ? [[{ text: '☁️ Open Mini App', web_app: { url: miniAppUrl } }]]
-              : []),
             [{ text: '✖️ Close', callback_data: 'surface_close' }],
           ],
         },
@@ -2025,17 +2018,11 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
       richDivider(),
       ...listBlocks,
       richDivider(),
-      richButtons([
-        richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
-        richButton('✖️ Close', 'surface_close', 'danger'),
-      ]),
+      richButtons([richButton('✖️ Close', 'surface_close', 'danger')]),
     ]);
 
     const buttons = [
       ...inlineRows,
-      ...(miniAppUrl
-        ? [[{ text: '☁️ Open Mini App', web_app: { url: miniAppUrl } }]]
-        : []),
       [{ text: '✖️ Close', callback_data: 'surface_close' }],
     ];
 
@@ -4048,35 +4035,6 @@ app.post('/webhook', async (req, res) => {
         // deletes itself and the inline one collapses (the send path arms its
         // own timer inside sendOrUpdateDashboard).
         scheduleSurfaceCollapse(userId, callbackSurface, inlineMsgId);
-      } else if (data === 'menu:miniapp') {
-        // Rich buttons cannot carry a web_app button, so the dashboard
-        // Mini App button lands here and we drop the real launcher
-        // message into DM (works from DM, inline, and group surfaces).
-        const miniAppUrl = getMiniAppUrl();
-        if (!miniAppUrl) {
-          await answerCallbackQuery(
-            callbackQuery.id,
-            'Mini app is not configured yet.',
-            true
-          );
-          return res.sendStatus(200);
-        }
-        await answerCallbackQuery(callbackQuery.id);
-        await sendTelegramMessage(
-          userId,
-          '☁️ Your reminders mini app — Calendar first, Create second:',
-          {
-            inline_keyboard: [
-              [
-                {
-                  text: '🚀 Open Reminders App',
-                  web_app: { url: miniAppUrl },
-                },
-              ],
-            ],
-          },
-          30000
-        );
       } else if (data === 'menu:calendar') {
         await answerCallbackQuery(callbackQuery.id);
         const now = DateTime.now().setZone(userTz || 'America/Chicago');
