@@ -4988,7 +4988,7 @@ app.post('/webhook', async (req, res) => {
         results.push({
           type: 'article',
           id: 'open_mini_app',
-          title: '☁️',
+          title: 'TAP THE TEXT ABOVE ↑',
           description:
             'View calendar + create reminder — tap the little 🚀 OPEN MINI APP above this',
           thumbnail_url:
