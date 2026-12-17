@@ -632,7 +632,13 @@ els.tabCalendar.addEventListener('click', () => {
   haptic();
   showView('calendar');
 });
-els.tabNew.addEventListener('click', () => openCreateForm());
+// Switching to Create preserves any in-progress form (jump to Calendar
+// to check a date, come back, carry on). A deliberately fresh form is
+// started from the calendar MainButton / agenda Add actions instead.
+els.tabNew.addEventListener('click', () => {
+  haptic();
+  showView('form');
+});
 $('prevMonth').addEventListener('click', () => shiftMonth(-1));
 $('nextMonth').addEventListener('click', () => shiftMonth(1));
 $('todayBtn').addEventListener('click', () => {
