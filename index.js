@@ -4988,8 +4988,9 @@ app.post('/webhook', async (req, res) => {
         results.push({
           type: 'article',
           id: 'open_mini_app',
-          title: '☁️ Open Mini App',
-          description: 'Tap the little 🚀 OPEN MINI APP above this',
+          title: '☁️',
+          description:
+            'View calendar + create reminder — tap the little 🚀 OPEN MINI APP above this',
           thumbnail_url:
             'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f680.png',
           thumb_width: 72,
