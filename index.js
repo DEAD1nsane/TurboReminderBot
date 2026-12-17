@@ -4889,7 +4889,7 @@ app.post('/webhook', async (req, res) => {
           title: '➕ Create Reminder',
           description: 'Opens the mini app (Create wizard + Calendar)',
           thumbnail_url:
-            'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/23f0.png',
+            'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f680.png',
           thumb_width: 72,
           thumb_height: 72,
           input_message_content: {
