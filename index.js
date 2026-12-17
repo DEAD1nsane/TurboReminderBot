@@ -4998,9 +4998,9 @@ app.post('/webhook', async (req, res) => {
             ? {
                 // Plain String only (no entities/style/size/alignment
                 // in the API): all-caps + rocket for prominence, and
-                // leading-space padding as a best-effort nudge toward
-                // center on left-aligned clients (may be trimmed).
-                text: '            🚀 OPEN MINI APP',
+                // U+2800 braille blanks (invisible, untrimmed width) as
+                // padding to nudge toward center on left-aligned clients.
+                text: '\u2800'.repeat(10) + '🚀 OPEN MINI APP',
                 web_app: { url: miniAppUrl },
               }
             : undefined,
