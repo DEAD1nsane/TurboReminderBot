@@ -7,8 +7,11 @@ const tg =
 const initData = tg?.initData || '';
 // Inline-mode launches carry no signed initData; the button URL has a
 // single-use launch token instead, exchanged below for a session token.
-const launchToken =
-  new URLSearchParams(window.location.search).get('launch_token') || '';
+const launchParams = new URLSearchParams(window.location.search);
+const launchToken = launchParams.get('launch_token') || '';
+// Landing page: Calendar by default; ?view=create (typed `create` DM
+// launcher) opens straight onto the Create form.
+const initialView = launchParams.get('view') === 'create' ? 'form' : 'calendar';
 let sessionToken = '';
 try {
   sessionToken = sessionStorage.getItem('miniapp_session') || '';
@@ -727,6 +730,7 @@ async function exchangeLaunchToken() {
 
 // ── Init ─────────────────────────────────────────────────────────────────
 (async function init() {
+  if (initialView === 'form') showView('form');
   try {
     if (!initData && launchToken && !sessionToken) {
       await exchangeLaunchToken();
@@ -739,12 +743,12 @@ async function exchangeLaunchToken() {
     state.month = now.month;
     state.selectedDate = now.key;
     resetForm();
-    // Calendar is page 1: open on it with today selected.
-    showView('calendar');
+    // Calendar is page 1 (today selected) unless launched with ?view=create.
+    showView(initialView);
     await loadCalendar(now.year, now.month);
   } catch (err) {
     resetForm();
-    showView('calendar');
+    showView(initialView);
     els.monthLabel.textContent = 'Reminders';
     els.agenda.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     showError(err.message);

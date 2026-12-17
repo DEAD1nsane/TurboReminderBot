@@ -2642,37 +2642,36 @@ app.post('/webhook', async (req, res) => {
         }
         return res.sendStatus(200);
       } else if (text.toLowerCase() === 'create') {
-        console.log('[WIZARD] Wizard triggered for user:', userId);
+        // Typed create opens the mini app directly on its Create page
+        // (view=create), not the old chat wizard.
         wizardStateBounded.delete(userId);
         clearWizardTimer(userId);
-        const openingRich = buildRichMessage([
-          richHeading('🪄 Initiating reminder protocol...', 1),
-          richParagraph('What should I remind you about?'),
-          richDivider(),
-          richButtons([richButton('❌ Abort', 'wizard_cancel', 'danger')]),
-        ]);
-        let surface;
-        if (isGroupChat(message.chat)) {
-          const sent = await sendRichMessage(userId, openingRich);
-          if (sent) {
-            surface = surfaceFromTelegramMessage(sent, userId);
-            if (surface) surface.richContent = true;
-          }
+        const miniAppUrl = getMiniAppUrl();
+        if (miniAppUrl) {
+          const separator = miniAppUrl.includes('?') ? '&' : '?';
+          await sendTelegramMessage(
+            userId,
+            '☁️ Create a reminder in the mini app:',
+            {
+              inline_keyboard: [
+                [
+                  {
+                    text: '🚀 Open Reminders App',
+                    web_app: { url: `${miniAppUrl}${separator}view=create` },
+                  },
+                ],
+              ],
+            },
+            30000
+          );
         } else {
-          surface = await beginRichSurface(message, userId, openingRich);
+          await sendTelegramMessage(
+            userId,
+            '⚠️ The mini app is not configured yet (no public URL known).',
+            null,
+            5000
+          );
         }
-
-        if (!surface) return res.sendStatus(200);
-        const wizState = {
-          step: 1,
-          surface,
-          originalChatId: isGroupChat(message.chat) ? userId : chatId,
-        };
-        wizardStateBounded.set(userId, wizState);
-        // Supersede any previous dashboard (its timer is cleared by the
-        // wizard) and register this surface as active so expiry finds it.
-        await activateDmSurface(userId, surface);
-        resetWizardTimer(userId, wizState);
         await removeUserInput(message, userId);
         return res.sendStatus(200);
       } else if (
@@ -2712,7 +2711,7 @@ app.post('/webhook', async (req, res) => {
           richDivider(),
           richParagraph('/start — Welcome message + timezone selection'),
           richParagraph(
-            'create / create reminder — Create a reminder step-by-step'
+            'create — Open the mini app to create a reminder'
           ),
           richParagraph('/reminders — Show your active reminders'),
           richParagraph('/calendar — View reminders in calendar'),
@@ -2758,34 +2757,34 @@ app.post('/webhook', async (req, res) => {
         text.toLowerCase() === '/calendar' ||
         text.toLowerCase() === 'calendar'
       ) {
-        const calUserTz = await getUserTimezone(userId);
-        const now = DateTime.now().setZone(calUserTz || 'America/Chicago');
-        const remindersOnDay = await getRemindersForMonth(
-          userId,
-          now.year,
-          now.month
-        );
-        const cal = buildCalendar(now.year, now.month, remindersOnDay, now);
-        const calRich = buildRichMessage([
-          richHeading(`📅 ${cal.monthName}`, 1),
-          richParagraph('Tap a day to see reminders:'),
-          richDivider(),
-          ...cal.richBlocks,
-        ]);
-        const surface = await beginRichSurface(message, userId, calRich);
-        if (surface) {
-          await removeUserInput(message, userId);
-          await activateDmSurface(userId, surface);
-          const timerKey = `dm_dashboard_${userId}`;
-          clearMenuTimer(timerKey);
-          resetMenuTimer(timerKey, async (isCurrentTimer) => {
-            try {
-              await expireDmSurface(userId, surface, isCurrentTimer);
-            } catch (err) {
-              console.error('Failed to auto-delete DM calendar:', err);
-            }
-          });
+        // Typed calendar opens the mini app on its Calendar landing
+        // page, not the old chat calendar.
+        const miniAppUrl = getMiniAppUrl();
+        if (miniAppUrl) {
+          await sendTelegramMessage(
+            userId,
+            '📆 Open your calendar in the mini app:',
+            {
+              inline_keyboard: [
+                [
+                  {
+                    text: '🚀 Open Reminders App',
+                    web_app: { url: miniAppUrl },
+                  },
+                ],
+              ],
+            },
+            30000
+          );
+        } else {
+          await sendTelegramMessage(
+            userId,
+            '⚠️ The mini app is not configured yet (no public URL known).',
+            null,
+            5000
+          );
         }
+        await removeUserInput(message, userId);
         return res.sendStatus(200);
       }
 
