@@ -4996,7 +4996,9 @@ app.post('/webhook', async (req, res) => {
         await answerInlineQuery(inlineQuery.id, results, {
           button: miniAppUrl
             ? {
-                text: '☁️ Open Mini App',
+                // Plain String only (no entities/style/size in the API):
+                // all-caps + rocket is the closest thing to a heading.
+                text: '🚀 OPEN MINI APP',
                 web_app: { url: miniAppUrl },
               }
             : undefined,
