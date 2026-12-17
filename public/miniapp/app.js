@@ -556,7 +556,7 @@ function resetForm() {
   els.countValue.value = '10';
   els.earlyValue.value = '15';
   els.picker.value = defaultPickerValue();
-  els.formHeading.textContent = '➕ New Reminder';
+  els.formHeading.textContent = '➕ Create Reminder';
   els.submitBtn.textContent = '✅ Create Reminder';
   els.cancelEditBtn.hidden = true;
   updateFormVisibility();
