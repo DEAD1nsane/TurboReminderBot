@@ -1835,6 +1835,7 @@ async function getRemindersForMonth(userId, year, month) {
 
 async function getRemindersDashboardData(userId, userTz, passedName = null) {
   try {
+    const miniAppUrl = getMiniAppUrl();
     let uName = passedName || 'Your';
     let titleName = uName === 'Your' ? 'Your' : `${uName}'s`;
 
@@ -1852,7 +1853,10 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
           richButton('➕ Create Reminder', 'wizard_new', 'success'),
           richButton('📅 Calendar', 'menu:calendar', 'primary'),
         ]),
-        richButtons([richButton('✖️ Close', 'surface_close', 'danger')]),
+        richButtons([
+          richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
+          richButton('✖️ Close', 'surface_close', 'danger'),
+        ]),
       ]);
       return {
         text: `📋 **${titleName} Active Reminders:**\n━━━━━━━━━━━━━━━━━━\n\n*📭 No active reminders found.*`,
@@ -1860,6 +1864,9 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
           inline_keyboard: [
             [{ text: '📭 No active reminders', callback_data: 'noop' }],
             [{ text: '➕ Create Reminder', callback_data: 'wizard_new' }],
+            ...(miniAppUrl
+              ? [[{ text: '☁️ Open Mini App', web_app: { url: miniAppUrl } }]]
+              : []),
             [{ text: '✖️ Close', callback_data: 'surface_close' }],
           ],
         },
@@ -1926,6 +1933,9 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
       richButtons([
         richButton('➕ New Reminder', 'wizard_new', 'success'),
         richButton('📅 Calendar', 'menu:calendar', 'primary'),
+      ]),
+      richButtons([
+        richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
         richButton('✖️ Close', 'surface_close', 'danger'),
       ]),
     ]);
@@ -1935,8 +1945,11 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
       [
         { text: '➕ New Reminder', callback_data: 'wizard_new' },
         { text: '📅 Calendar', callback_data: 'menu:calendar' },
-        { text: '✖️ Close', callback_data: 'surface_close' },
       ],
+      ...(miniAppUrl
+        ? [[{ text: '☁️ Open Mini App', web_app: { url: miniAppUrl } }]]
+        : []),
+      [{ text: '✖️ Close', callback_data: 'surface_close' }],
     ];
 
     return {
@@ -3947,6 +3960,34 @@ app.post('/webhook', async (req, res) => {
         // deletes itself and the inline one collapses (the send path arms its
         // own timer inside sendOrUpdateDashboard).
         scheduleSurfaceCollapse(userId, callbackSurface, inlineMsgId);
+      } else if (data === 'menu:miniapp') {
+        // Rich buttons cannot carry a web_app button, so the dashboard
+        // Mini App button lands here and we drop the real launcher
+        // message into DM (works from DM, inline, and group surfaces).
+        const miniAppUrl = getMiniAppUrl();
+        if (!miniAppUrl) {
+          await answerCallbackQuery(
+            callbackQuery.id,
+            'Mini app is not configured yet.',
+            true
+          );
+          return res.sendStatus(200);
+        }
+        await answerCallbackQuery(callbackQuery.id);
+        await sendTelegramMessage(
+          userId,
+          '☁️ Your reminders mini app — Create (wizard) first, Calendar second:',
+          {
+            inline_keyboard: [
+              [
+                {
+                  text: '🚀 Open Reminders App',
+                  web_app: { url: miniAppUrl },
+                },
+              ],
+            ],
+          }
+        );
       } else if (data === 'menu:calendar') {
         await answerCallbackQuery(callbackQuery.id);
         const now = DateTime.now().setZone(userTz || 'America/Chicago');
@@ -4837,38 +4878,32 @@ app.post('/webhook', async (req, res) => {
           });
         }
 
+        // Replaces the old chat-wizard inline option: selecting this
+        // posts a message whose button opens the mini app directly
+        // (Create wizard is the app's landing page).
+        const miniAppUrl = getMiniAppUrl();
         results.push({
           type: 'article',
-          id: 'create_wizard_dm',
+          id: 'open_mini_app',
           title: '➕ Create Reminder',
-          description: 'Set time & message to get notified',
+          description: 'Opens the mini app (Create wizard + Calendar)',
           thumbnail_url:
             'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/23f0.png',
           thumb_width: 72,
           thumb_height: 72,
           input_message_content: {
-            rich_message: {
-              blocks: [
-                {
-                  type: 'paragraph',
-                  text: [
-                    {
-                      type: 'bold',
-                      text: [
-                        {
-                          type: 'subscript',
-                          text: '📝 Creating your reminder...',
-                        },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
+            message_text: '☁️ Create a reminder in the mini app:',
           },
           reply_markup: {
             inline_keyboard: [
-              [{ text: '🔄 Loading...', callback_data: 'noop' }],
+              miniAppUrl
+                ? [
+                    {
+                      text: '🚀 Open Reminders App',
+                      web_app: { url: miniAppUrl },
+                    },
+                  ]
+                : [{ text: '🔄 Loading...', callback_data: 'noop' }],
             ],
           },
         });
@@ -5139,71 +5174,38 @@ app.post('/webhook', async (req, res) => {
             }
           });
         }
-      } else if (selectedResultId === 'create_wizard_dm') {
-        if (iMsgId) {
-          const sent = await sendRichMessage(
+      } else if (selectedResultId === 'open_mini_app') {
+        // With a configured URL the posted message carries the web_app
+        // button itself, so selection needs no DM wizard any more.
+        // Fallback only (no public URL at query time, button was a noop
+        // placeholder): send the dashboard to DM like show_reminders_dm.
+        if (!getMiniAppUrl()) {
+          const userTz = (await getUserTimezone(userId)) || 'America/Chicago';
+          const dashData = await getRemindersDashboardData(
             userId,
-            buildRichMessage([
-              richHeading("📝 What's the reminder title?", 1),
-              richParagraph(
-                'Type the title for your reminder (e.g., buy milk, team meeting, pay bills):'
-              ),
-              richDivider(),
-              richButtons([richButton('❌ Cancel', 'wizard_cancel', 'danger')]),
-            ])
+            userTz,
+            userFirstName
           );
-          const surface = sent
-            ? surfaceFromTelegramMessage(sent, userId)
-            : null;
-          if (surface) surface.richContent = true;
-          const wizState = {
-            step: 1,
-            surface: surface || null,
-            iMsgId: iMsgId,
-            originalChatId: null,
-          };
-          wizardStateBounded.set(userId, wizState);
-          if (surface) await activateDmSurface(userId, surface);
-          resetWizardTimer(userId, wizState, 120 * 1000);
-          await editInlineRichMessage(
-            iMsgId,
-            buildRichMessage([
-              richParagraph([
-                {
-                  type: 'bold',
-                  text: [
-                    { type: 'subscript', text: '✅ Wizard opened in your DM!' },
-                  ],
-                },
-              ]),
-              richParagraph([
-                {
-                  type: 'bold',
-                  text: [
-                    {
-                      type: 'subscript',
-                      text: 'Type your reminder title there.',
-                    },
-                  ],
-                },
-              ]),
-            ])
+          await sendOrUpdateDashboard(
+            userId,
+            dashData.text,
+            dashData.keyboard,
+            null,
+            dashData.richMessage
           );
-          // The inline placeholder had no collapse timer on this path
-          // (the wizard_new callback path arms one) — arm it like the
-          // other chosen-result inline screens.
-          const inlineTimerKey = `inline_${iMsgId}`;
-          clearMenuTimer(inlineTimerKey);
-          resetMenuTimer(inlineTimerKey, async () => {
-            try {
-              await collapseInlineMessage(iMsgId);
-            } catch (err) {
-              console.error(
-                'Failed to auto-collapse inline wizard message:',
-                err
-              );
-            }
-          });
+          if (iMsgId) {
+            await editInlineRichMessage(
+              iMsgId,
+              buildRichMessage([
+                richHeading('☁️ Reminders sent to your DM!', 6),
+              ])
+            ).catch(() => {});
+            const inlineTimerKey = `inline_${iMsgId}`;
+            clearMenuTimer(inlineTimerKey);
+            resetMenuTimer(inlineTimerKey, async () => {
+              await collapseInlineMessage(iMsgId).catch(() => {});
+            });
+          }
         }
       }
     }
