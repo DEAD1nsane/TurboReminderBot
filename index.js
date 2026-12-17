@@ -4980,46 +4980,6 @@ app.post('/webhook', async (req, res) => {
           });
         }
 
-        // Instructional row directly below the above-results button:
-        // InlineQueryResultsButton has no description field, but a
-        // result row does — this gives the tiny top button its
-        // explanatory caption (and a full-size, noticeable entry).
-        // Selecting it does NOT DM anything (see chosen handler).
-        results.push({
-          type: 'article',
-          id: 'open_mini_app',
-          title: '⬆️ TAP OPEN MINI APP ABOVE ⬆️',
-          description: 'View calendar + create reminder',
-          thumbnail_url:
-            'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f680.png',
-          thumb_width: 72,
-          thumb_height: 72,
-          input_message_content: {
-            rich_message: {
-              blocks: [
-                {
-                  type: 'paragraph',
-                  text: [
-                    {
-                      type: 'bold',
-                      text: [
-                        {
-                          type: 'subscript',
-                          text: '☁️ Opening mini app...',
-                        },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          },
-          reply_markup: {
-            inline_keyboard: [
-              [{ text: '🔄 Loading...', callback_data: 'noop' }],
-            ],
-          },
-        });
         results.push({
           type: 'article',
           id: 'show_reminders_dm',
@@ -5090,39 +5050,6 @@ app.post('/webhook', async (req, res) => {
             ],
           },
         });
-        results.push({
-          type: 'article',
-          id: 'show_calendar_inline',
-          title: '📅 View Calendar (Inline)',
-          description: 'Show calendar view here',
-          thumbnail_url:
-            'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4c5.png',
-          thumb_width: 72,
-          thumb_height: 72,
-          input_message_content: {
-            rich_message: {
-              blocks: [
-                {
-                  type: 'paragraph',
-                  text: [
-                    {
-                      type: 'bold',
-                      text: [
-                        { type: 'subscript', text: '📅 Loading calendar...' },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          },
-          reply_markup: {
-            inline_keyboard: [
-              [{ text: '🔄 Loading...', callback_data: 'noop' }],
-            ],
-          },
-        });
-
         console.log('[INLINE] Sending', results.length, 'results');
         // Button above the results that opens the mini app in place —
         // the group-capable inline launch path (InlineQueryResultsButton).
@@ -5135,11 +5062,7 @@ app.post('/webhook', async (req, res) => {
           isPersonal: true,
           button: miniAppLaunchUrl
             ? {
-                // Plain String only (no entities/style/size/alignment
-                // in the API): all-caps + rocket for prominence, and
-                // U+2800 braille blanks (invisible, untrimmed width) as
-                // padding to nudge toward center on left-aligned clients.
-                text: '\u2800'.repeat(10) + '🚀 OPEN MINI APP',
+                text: '📆 View Calendar + Create Reminder ← tap here',
                 web_app: { url: miniAppLaunchUrl },
               }
             : undefined,
@@ -5268,74 +5191,8 @@ app.post('/webhook', async (req, res) => {
             }
           });
         }
-      } else if (selectedResultId === 'show_calendar_inline') {
-        const userTz = (await getUserTimezone(userId)) || 'America/Chicago';
-        const now = DateTime.now().setZone(userTz);
-        const remindersOnDay = await getRemindersForMonth(
-          userId,
-          now.year,
-          now.month
-        );
-        const cal = buildCalendar(now.year, now.month, remindersOnDay, now);
-        const calRich = buildRichMessage([
-          richHeading(`📅 ${cal.monthName}`, 1),
-          richParagraph('Tap a day to see reminders:'),
-          richDivider(),
-          ...cal.richBlocks,
-        ]);
-
-        if (iMsgId) {
-          await editInlineRichMessage(iMsgId, calRich);
-          const inlineTimerKey = `inline_${iMsgId}`;
-          clearMenuTimer(inlineTimerKey);
-          resetMenuTimer(inlineTimerKey, async () => {
-            try {
-              await editInlineRichMessage(
-                iMsgId,
-                buildRichMessage([
-                  richParagraph([
-                    {
-                      type: 'bold',
-                      text: [{ type: 'subscript', text: '✅ Closed' }],
-                    },
-                  ]),
-                ])
-              );
-            } catch (err) {
-              console.error('Failed to auto-collapse inline calendar:', err);
-            }
-          });
-        }
-      } else if (selectedResultId === 'open_mini_app') {
-        // Instructional row only: point back up to the above-results
-        // button (the actual in-place opener) and collapse. No DM.
-        if (iMsgId) {
-          await editInlineRichMessage(
-            iMsgId,
-            buildRichMessage([
-              richParagraph([
-                {
-                  type: 'bold',
-                  text: [
-                    {
-                      type: 'subscript',
-                      text: '☁️ Tap the little 🚀 OPEN MINI APP above this ↑',
-                    },
-                  ],
-                },
-              ]),
-            ])
-          ).catch(() => {});
-          const inlineTimerKey = `inline_${iMsgId}`;
-          clearMenuTimer(inlineTimerKey);
-          resetMenuTimer(
-            inlineTimerKey,
-            async () => {
-              await collapseInlineMessage(iMsgId).catch(() => {});
-            },
-            10000
-          );
-        }
+      // (show_calendar_inline / open_mini_app results removed; the
+      // above-results button is the only inline mini-app entry.)
       }
     }
     res.sendStatus(200);
