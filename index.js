@@ -4980,11 +4980,47 @@ app.post('/webhook', async (req, res) => {
           });
         }
 
-        // No Create result any more: web_app buttons inside inline
-        // results are rejected (BUTTON_TYPE_INVALID), and the result
-        // fallback of DMing a launcher is redundant — the button param
-        // on answerInlineQuery below (InlineQueryResultsButton) is the
-        // inline entry, opening the app in place in any chat.
+        // Instructional row directly below the above-results button:
+        // InlineQueryResultsButton has no description field, but a
+        // result row does — this gives the tiny top button its
+        // explanatory caption (and a full-size, noticeable entry).
+        // Selecting it does NOT DM anything (see chosen handler).
+        results.push({
+          type: 'article',
+          id: 'open_mini_app',
+          title: '☁️ Open Mini App',
+          description:
+            'View calendar + create reminder — tap OPEN MINI APP above',
+          thumbnail_url:
+            'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f680.png',
+          thumb_width: 72,
+          thumb_height: 72,
+          input_message_content: {
+            rich_message: {
+              blocks: [
+                {
+                  type: 'paragraph',
+                  text: [
+                    {
+                      type: 'bold',
+                      text: [
+                        {
+                          type: 'subscript',
+                          text: '☁️ Opening mini app...',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔄 Loading...', callback_data: 'noop' }],
+            ],
+          },
+        });
         results.push({
           type: 'article',
           id: 'show_reminders_dm',
@@ -5271,9 +5307,36 @@ app.post('/webhook', async (req, res) => {
             }
           });
         }
-      // No open_mini_app chosen-result branch: the inline entry is the
-      // InlineQueryResultsButton above the results, which opens the app
-      // in place. (A result-based launcher would have to go via DM.)
+      } else if (selectedResultId === 'open_mini_app') {
+        // Instructional row only: point back up to the above-results
+        // button (the actual in-place opener) and collapse. No DM.
+        if (iMsgId) {
+          await editInlineRichMessage(
+            iMsgId,
+            buildRichMessage([
+              richParagraph([
+                {
+                  type: 'bold',
+                  text: [
+                    {
+                      type: 'subscript',
+                      text: '☁️ Tap OPEN MINI APP above to view your calendar and create reminders ↑',
+                    },
+                  ],
+                },
+              ]),
+            ])
+          ).catch(() => {});
+          const inlineTimerKey = `inline_${iMsgId}`;
+          clearMenuTimer(inlineTimerKey);
+          resetMenuTimer(
+            inlineTimerKey,
+            async () => {
+              await collapseInlineMessage(iMsgId).catch(() => {});
+            },
+            10000
+          );
+        }
       }
     }
     res.sendStatus(200);
