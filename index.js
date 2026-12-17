@@ -4996,9 +4996,11 @@ app.post('/webhook', async (req, res) => {
         await answerInlineQuery(inlineQuery.id, results, {
           button: miniAppUrl
             ? {
-                // Plain String only (no entities/style/size in the API):
-                // all-caps + rocket is the closest thing to a heading.
-                text: '🚀 OPEN MINI APP',
+                // Plain String only (no entities/style/size/alignment
+                // in the API): all-caps + rocket for prominence, and
+                // leading-space padding as a best-effort nudge toward
+                // center on left-aligned clients (may be trimmed).
+                text: '            🚀 OPEN MINI APP',
                 web_app: { url: miniAppUrl },
               }
             : undefined,
