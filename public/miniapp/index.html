@@ -23,13 +23,13 @@
     <div id="errorBanner" class="error" role="alert" hidden></div>
 
     <nav class="tabs" aria-label="Views">
-      <button id="tabCalendar" class="tab active" type="button">📅 Calendar</button>
-      <button id="tabNew" class="tab" type="button">➕ New</button>
+      <button id="tabNew" class="tab active" type="button">➕ New Reminder</button>
+      <button id="tabCalendar" class="tab" type="button">📅 Calendar</button>
     </nav>
 
     <main>
       <!-- ── Calendar view ─────────────────────────────────────── -->
-      <section id="calendarView">
+      <section id="calendarView" hidden>
         <div class="month-nav">
           <button id="prevMonth" class="nav-btn" type="button" aria-label="Previous month">◀</button>
           <h2 id="monthLabel">…</h2>
@@ -48,7 +48,7 @@
       </section>
 
       <!-- ── Create / edit view (the wizard as a form) ─────────── -->
-      <section id="formView" hidden>
+      <section id="formView">
         <h2 id="formHeading">➕ New Reminder</h2>
         <form id="reminderForm">
           <label class="field">

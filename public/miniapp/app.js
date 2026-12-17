@@ -51,7 +51,7 @@ const state = {
   month: null,
   calendar: null,
   selectedDate: null,
-  view: 'calendar',
+  view: 'form',
   editingId: null,
   detail: null,
   submitting: false,
@@ -173,7 +173,9 @@ function updateChrome() {
       tg.MainButton.setText('➕ New Reminder');
       tg.MainButton.show();
     }
-    const canGoBack = !!state.detail || state.view === 'form';
+    // Wizard is the landing page, so Back only appears for the detail
+    // sheet and when editing (returning to the calendar it came from).
+    const canGoBack = !!state.detail || (state.view === 'form' && !!state.editingId);
     if (canGoBack) tg.BackButton.show();
     else tg.BackButton.hide();
   } catch {
@@ -288,8 +290,15 @@ function renderAgenda() {
       );
     }
   }
+  const shortDate = new Date(
+    Date.UTC(
+      Number(state.selectedDate.slice(0, 4)),
+      Number(state.selectedDate.slice(5, 7)) - 1,
+      Number(state.selectedDate.slice(8, 10))
+    )
+  ).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   parts.push(
-    `<button type="button" class="primary-btn" id="agendaAddBtn">➕ Add Reminder</button>`
+    `<button type="button" class="primary-btn" id="agendaAddBtn">➕ Add on ${esc(shortDate)}</button>`
   );
   agenda.innerHTML = parts.join('');
 
@@ -692,6 +701,7 @@ if (tg) {
   try {
     tg.ready();
     tg.expand();
+    if (tg.MainButton) document.body.classList.add('has-main-button');
     tg.MainButton.onClick(() => {
       if (state.detail) {
         closeDetail();
@@ -726,11 +736,12 @@ if (tg) {
     state.month = now.month;
     state.selectedDate = now.key;
     resetForm();
-    showView('calendar');
+    // Wizard is page 1: open on the form, calendar loads behind it.
+    showView('form');
     await loadCalendar(now.year, now.month);
   } catch (err) {
     resetForm();
-    showView('calendar');
+    showView('form');
     els.monthLabel.textContent = 'Reminders';
     els.agenda.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     showError(err.message);

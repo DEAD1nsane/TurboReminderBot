@@ -25,6 +25,18 @@ body {
   max-width: 560px;
   padding: calc(12px + env(safe-area-inset-top, 0px)) 16px
     calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Telegram's MainButton is a native overlay fixed to the bottom of the
+   WebView — content scrolls under it. Reserve space for it when present
+   so the agenda's Add button / form submit never hide underneath. */
+body.has-main-button {
+  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
+
+body.has-main-button .toast {
+  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
   background: var(--bg);
   color: var(--text);
   font-family:
