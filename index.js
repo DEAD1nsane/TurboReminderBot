@@ -1950,9 +1950,6 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
         richParagraph('📭 No active reminders found.'),
         richDivider(),
         richButtons([
-          richButton('➕ Create Reminder', 'wizard_new', 'success'),
-        ]),
-        richButtons([
           richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
           richButton('✖️ Close', 'surface_close', 'danger'),
         ]),
@@ -1962,7 +1959,6 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
         keyboard: {
           inline_keyboard: [
             [{ text: '📭 No active reminders', callback_data: 'noop' }],
-            [{ text: '➕ Create Reminder', callback_data: 'wizard_new' }],
             ...(miniAppUrl
               ? [[{ text: '☁️ Open Mini App', web_app: { url: miniAppUrl } }]]
               : []),
@@ -2030,9 +2026,6 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
       ...listBlocks,
       richDivider(),
       richButtons([
-        richButton('➕ New Reminder', 'wizard_new', 'success'),
-      ]),
-      richButtons([
         richButton('☁️ Mini App', 'menu:miniapp', 'primary'),
         richButton('✖️ Close', 'surface_close', 'danger'),
       ]),
@@ -2040,7 +2033,6 @@ async function getRemindersDashboardData(userId, userTz, passedName = null) {
 
     const buttons = [
       ...inlineRows,
-      [{ text: '➕ New Reminder', callback_data: 'wizard_new' }],
       ...(miniAppUrl
         ? [[{ text: '☁️ Open Mini App', web_app: { url: miniAppUrl } }]]
         : []),
