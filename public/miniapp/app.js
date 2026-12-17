@@ -171,19 +171,15 @@ function pad2(n) {
 function updateChrome() {
   els.tabCalendar.classList.toggle('active', state.view === 'calendar');
   els.tabNew.classList.toggle('active', state.view === 'form');
-  if (!tg?.MainButton) return;
+  // No bottom MainButton by design: the Create tab is the single
+  // create entry (agenda/MainButton duplicates removed as redundant).
   try {
-    if (state.detail) {
-      tg.MainButton.hide();
-    } else if (state.view === 'form') {
-      tg.MainButton.setText(
-        state.editingId ? '💾 Save Reminder' : '✅ Create Reminder'
-      );
-      tg.MainButton.show();
-    } else {
-      tg.MainButton.setText('➕ New Reminder');
-      tg.MainButton.show();
-    }
+    tg?.MainButton?.hide();
+  } catch {
+    /* ignore */
+  }
+  if (!tg?.BackButton) return;
+  try {
     // Calendar is the landing page; Back appears over the detail
     // sheet and on the form (returning to the calendar).
     const canGoBack = !!state.detail || state.view === 'form';
@@ -301,22 +297,11 @@ function renderAgenda() {
       );
     }
   }
-  const shortDate = new Date(
-    Date.UTC(
-      Number(state.selectedDate.slice(0, 4)),
-      Number(state.selectedDate.slice(5, 7)) - 1,
-      Number(state.selectedDate.slice(8, 10))
-    )
-  ).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-  parts.push(
-    `<button type="button" class="primary-btn" id="agendaAddBtn">➕ Add on ${esc(shortDate)}</button>`
-  );
   agenda.innerHTML = parts.join('');
 
   agenda.querySelectorAll('[data-reminder-id]').forEach((btn) => {
     btn.addEventListener('click', () => openDetail(Number(btn.dataset.reminderId)));
   });
-  $('agendaAddBtn')?.addEventListener('click', () => openCreateForm(state.selectedDate));
 }
 
 // ── Detail sheet ─────────────────────────────────────────────────────────
@@ -573,15 +558,6 @@ function resetForm() {
   updateFormVisibility();
 }
 
-function openCreateForm(dateKey) {
-  haptic();
-  resetForm();
-  if (dateKey) els.picker.value = defaultPickerValue(dateKey);
-  updateReview();
-  showView('form');
-  els.title.focus({ preventScroll: true });
-}
-
 async function submitForm(event) {
   event?.preventDefault();
   if (state.submitting) return;
@@ -595,11 +571,6 @@ async function submitForm(event) {
   }
   state.submitting = true;
   els.submitBtn.disabled = true;
-  try {
-    tg?.MainButton?.showProgress();
-  } catch {
-    /* ignore */
-  }
   try {
     const saved = state.editingId
       ? await api(`/api/miniapp/reminders/${state.editingId}`, {
@@ -630,11 +601,6 @@ async function submitForm(event) {
   } finally {
     state.submitting = false;
     els.submitBtn.disabled = false;
-    try {
-      tg?.MainButton?.hideProgress();
-    } catch {
-      /* ignore */
-    }
   }
 }
 
@@ -644,8 +610,8 @@ els.tabCalendar.addEventListener('click', () => {
   showView('calendar');
 });
 // Switching to Create preserves any in-progress form (jump to Calendar
-// to check a date, come back, carry on). A deliberately fresh form is
-// started from the calendar MainButton / agenda Add actions instead.
+// to check a date, come back, carry on). The form resets after a
+// successful save or cancelling an edit.
 els.tabNew.addEventListener('click', () => {
   haptic();
   showView('form');
@@ -718,16 +684,7 @@ if (tg) {
   try {
     tg.ready();
     tg.expand();
-    if (tg.MainButton) document.body.classList.add('has-main-button');
-    tg.MainButton.onClick(() => {
-      if (state.detail) {
-        closeDetail();
-      } else if (state.view === 'form') {
-        submitForm();
-      } else {
-        openCreateForm(state.selectedDate || undefined);
-      }
-    });
+    tg.MainButton?.hide();
     tg.BackButton.onClick(() => {
       if (state.detail) closeDetail();
       else if (state.view === 'form') {

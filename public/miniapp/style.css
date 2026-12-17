@@ -28,17 +28,6 @@ body {
     calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
-/* Telegram's MainButton is a native overlay fixed to the bottom of the
-   WebView — content scrolls under it. Reserve space for it when present
-   so the agenda's Add button / form submit never hide underneath. */
-body.has-main-button {
-  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
-}
-
-body.has-main-button .toast {
-  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
-}
-
 /* In some Telegram WebViews the inherited body color resolves dark
    (theme var not applied to inheritance), leaving headings/labels/
    chips black-on-black while explicitly-colored elements render
