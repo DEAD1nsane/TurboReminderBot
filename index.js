@@ -2619,7 +2619,8 @@ app.post('/webhook', async (req, res) => {
                   },
                 ],
               ],
-            }
+            },
+            30000
           );
         } else {
           await sendTelegramMessage(
@@ -3986,7 +3987,8 @@ app.post('/webhook', async (req, res) => {
                 },
               ],
             ],
-          }
+          },
+          30000
         );
       } else if (data === 'menu:calendar') {
         await answerCallbackQuery(callbackQuery.id);
@@ -5214,7 +5216,8 @@ app.post('/webhook', async (req, res) => {
                   },
                 ],
               ],
-            }
+            },
+            30000
           );
         } else {
           const userTz = (await getUserTimezone(userId)) || 'America/Chicago';
