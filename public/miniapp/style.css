@@ -262,6 +262,7 @@ h3,
 .field input[type='text'],
 .field input[type='number'],
 .field input[type='datetime-local'],
+.field input[type='url'],
 .field select {
   width: 100%;
   padding: 11px 12px;
@@ -270,6 +271,51 @@ h3,
   background: var(--section-bg);
   color: var(--text);
   font-size: 16px;
+}
+
+.title-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.link-btn,
+.link-apply-btn,
+.link-cancel-btn {
+  padding: 7px 12px;
+  border: 1px solid var(--separator);
+  border-radius: 999px;
+  background: var(--section-bg);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.link-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.link-row input[type='url'] {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.link-apply-btn {
+  background: var(--btn);
+  border-color: var(--btn);
+  color: var(--btn-text);
+  font-weight: 600;
+}
+
+.plus24-btn {
+  width: auto;
+  margin: 8px 0 0;
+  padding: 8px 14px;
+  font-size: 15px;
 }
 
 .chips {

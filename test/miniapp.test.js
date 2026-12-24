@@ -132,6 +132,23 @@ test('resolveStoredTitle keeps stored hyperlinks when title is unchanged', () =>
   assert.throws(() => resolveStoredTitle('', stored));
 });
 
+test('resolveStoredTitle merges new 🔗 links without dropping old ones', () => {
+  const stored = 'see [docs](https://example.com) and [api](https://api.example.com) now';
+  // Adding a third link via the helper keeps the two stored links.
+  assert.equal(
+    resolveStoredTitle(
+      'see docs and api [now](https://now.example.com)',
+      stored
+    ),
+    'see [docs](https://example.com) and [api](https://api.example.com) [now](https://now.example.com)'
+  );
+  // Time-only edit (display text resubmitted) keeps everything.
+  assert.equal(resolveStoredTitle('see docs and api now', stored), stored);
+  // Malformed link markdown is rejected, not stored.
+  assert.throws(() => resolveStoredTitle('[x](ftp://bad)', 'plain'));
+  assert.throws(() => resolveStoredTitle('[x](https://has space)', 'plain'));
+});
+
 test('count and early-warning normalization', () => {
   assert.equal(normalizeTotalOccurrences(null, 'daily:1'), null);
   assert.equal(normalizeTotalOccurrences(5, 'daily:1'), 5);

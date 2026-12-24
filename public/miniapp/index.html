@@ -54,6 +54,15 @@
           <label class="field">
             <span>📝 Title</span>
             <input id="titleInput" type="text" maxlength="500" placeholder="buy milk, team meeting…" autocomplete="off" />
+            <div class="title-tools">
+              <button id="linkBtn" class="link-btn" type="button" aria-label="Add a link to the selected title text">🔗 Link</button>
+              <span class="muted small">Select a word, then tap 🔗</span>
+            </div>
+            <div id="linkRow" class="link-row" hidden>
+              <input id="linkUrlInput" type="url" inputmode="url" placeholder="https://example.com" autocomplete="off" />
+              <button id="linkApplyBtn" class="link-apply-btn" type="button">Add</button>
+              <button id="linkCancelBtn" class="link-cancel-btn" type="button" aria-label="Cancel link">✖</button>
+            </div>
           </label>
 
           <label class="field">
@@ -63,6 +72,7 @@
           <label class="field">
             <span>…or pick it</span>
             <input id="pickerInput" type="datetime-local" />
+            <button id="plus24Btn" class="ghost-btn plus24-btn" type="button">⏩ +24h from now</button>
           </label>
           <p class="muted small">Typed time wins when both are filled. Times use your saved bot timezone.</p>
 

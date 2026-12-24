@@ -34,6 +34,12 @@ const els = {
   formHeading: $('formHeading'),
   form: $('reminderForm'),
   title: $('titleInput'),
+  linkBtn: $('linkBtn'),
+  linkRow: $('linkRow'),
+  linkUrl: $('linkUrlInput'),
+  linkApplyBtn: $('linkApplyBtn'),
+  linkCancelBtn: $('linkCancelBtn'),
+  plus24Btn: $('plus24Btn'),
   natural: $('naturalInput'),
   picker: $('pickerInput'),
   customRow: $('customRow'),
@@ -413,6 +419,98 @@ function updateReview() {
   els.review.textContent = lines.join('\n');
 }
 
+// 🔗 helper: wrap the selected title text as [word](url) — the same
+// stored format chat text_link entities use, so it renders tappable
+// when the reminder fires. The selection is remembered across the
+// URL prompt (tapping 🔗 may collapse it on some WebViews).
+let pendingLinkSelection = null;
+
+function rememberTitleSelection() {
+  const start = els.title.selectionStart;
+  const end = els.title.selectionEnd;
+  if (
+    typeof start === 'number' &&
+    typeof end === 'number' &&
+    end > start &&
+    els.title.value.slice(start, end).trim()
+  ) {
+    pendingLinkSelection = { start, end, text: els.title.value.slice(start, end) };
+  } else {
+    pendingLinkSelection = null;
+  }
+}
+
+function openLinkRow() {
+  rememberTitleSelection();
+  if (!pendingLinkSelection) {
+    showError('Select a word in the title first, then tap 🔗 Link.');
+    haptic('error');
+    return;
+  }
+  showError(null);
+  els.linkRow.hidden = false;
+  els.linkUrl.focus({ preventScroll: true });
+}
+
+function closeLinkRow() {
+  els.linkRow.hidden = true;
+  els.linkUrl.value = '';
+  pendingLinkSelection = null;
+}
+
+function applyTitleLink() {
+  const selection = pendingLinkSelection;
+  if (!selection) {
+    closeLinkRow();
+    showError('Select a word in the title first, then tap 🔗 Link.');
+    haptic('error');
+    return;
+  }
+  let url = els.linkUrl.value.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    showError('Link URL must start with http:// or https://');
+    haptic('error');
+    els.linkUrl.focus({ preventScroll: true });
+    return;
+  }
+  if (/\s/.test(url)) {
+    showError('Link URL cannot contain spaces.');
+    haptic('error');
+    els.linkUrl.focus({ preventScroll: true });
+    return;
+  }
+  if (!selection.text || selection.text.includes('\n')) {
+    closeLinkRow();
+    showError('Select a word in the title first, then tap 🔗 Link.');
+    haptic('error');
+    return;
+  }
+  const value = els.title.value;
+  const currentSelection = value.slice(selection.start, selection.end);
+  if (currentSelection !== selection.text) {
+    closeLinkRow();
+    showError('The selected title text changed. Select it again and tap 🔗 Link.');
+    haptic('error');
+    return;
+  }
+  const display = selection.text.replace(/\]/g, '\\]');
+  const linked = `[${display}](${url})`;
+  els.title.value =
+    value.slice(0, selection.start) + linked + value.slice(selection.end);
+  if (els.title.value.length > 500) {
+    els.title.value = value;
+    showError('With the link, the title would exceed 500 characters.');
+    haptic('error');
+    els.linkUrl.focus({ preventScroll: true });
+    return;
+  }
+  updateReview();
+  closeLinkRow();
+  toast('🔗 Link added');
+  haptic('success');
+  els.title.focus({ preventScroll: true });
+}
+
 function collectForm() {
   const title = els.title.value.trim();
   if (!title) throw new Error('Please enter a title.');
@@ -558,6 +656,7 @@ function resetForm() {
   els.formHeading.textContent = '➕ Create Reminder';
   els.submitBtn.textContent = '✅ Create Reminder';
   els.cancelEditBtn.hidden = true;
+  closeLinkRow();
   updateFormVisibility();
 }
 
@@ -656,6 +755,24 @@ els.detailDeleteBtn.addEventListener('click', async () => {
 els.cancelEditBtn.addEventListener('click', () => {
   resetForm();
   showView('calendar');
+});
+els.linkBtn.addEventListener('click', openLinkRow);
+els.linkApplyBtn.addEventListener('click', applyTitleLink);
+els.linkCancelBtn.addEventListener('click', closeLinkRow);
+els.linkUrl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    applyTitleLink();
+  } else if (event.key === 'Escape') {
+    closeLinkRow();
+  }
+});
+els.plus24Btn.addEventListener('click', () => {
+  haptic();
+  els.natural.value = '';
+  els.picker.value = tzParts(new Date(Date.now() + 24 * 60 * 60 * 1000)).local;
+  updateReview();
+  toast('⏩ Set to +24h from now');
 });
 els.form.addEventListener('submit', submitForm);
 
