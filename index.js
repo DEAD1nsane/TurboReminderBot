@@ -60,6 +60,7 @@ const {
   normalizeTotalOccurrences,
   normalizeEarlyWarning,
   normalizeTitle,
+  resolveStoredTitle,
 } = require('./lib/miniapp');
 
 const activityTimers = new Map();
@@ -1466,7 +1467,12 @@ app.patch('/api/miniapp/reminders/:id', authenticateMiniApp, async (req, res) =>
     };
 
     let resultingRecurring = row.recurring || null;
-    if ('title' in body) addSet('text', normalizeTitle(body.title));
+    // Keep stored [display](url) markdown when the submitted title is
+    // just its display text (unchanged in the form) so editing other
+    // fields doesn't strip hyperlinks from the event name.
+    if ('title' in body) {
+      addSet('text', resolveStoredTitle(body.title, row.text));
+    }
     let timeChanged = false;
     if (
       (typeof body.naturalTime === 'string' && body.naturalTime.trim()) ||

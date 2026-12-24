@@ -8,6 +8,7 @@ const {
   parseRepeat,
   normalizeTotalOccurrences,
   normalizeEarlyWarning,
+  resolveStoredTitle,
 } = require('../lib/miniapp');
 
 const TOKEN = 'test-bot-token';
@@ -115,6 +116,20 @@ test('parseRepeat round-trips normalizeRepeat', () => {
     value: 2,
   });
   assert.deepEqual(parseRepeat(null), { kind: 'none' });
+});
+
+test('resolveStoredTitle keeps stored hyperlinks when title is unchanged', () => {
+  const stored = 'see [docs](https://example.com) now';
+  // Mini app submits display text only; unchanged title must not
+  // overwrite the stored markdown (editing other fields).
+  assert.equal(resolveStoredTitle('see docs now', stored), stored);
+  assert.equal(resolveStoredTitle('  see docs now  ', stored), stored);
+  // Genuinely edited title is stored as typed.
+  assert.equal(resolveStoredTitle('see guide now', stored), 'see guide now');
+  assert.equal(resolveStoredTitle('docs', '[docs](https://example.com)'), '[docs](https://example.com)');
+  assert.equal(resolveStoredTitle('plain title', 'plain title'), 'plain title');
+  assert.equal(resolveStoredTitle('new title', 'old title'), 'new title');
+  assert.throws(() => resolveStoredTitle('', stored));
 });
 
 test('count and early-warning normalization', () => {
